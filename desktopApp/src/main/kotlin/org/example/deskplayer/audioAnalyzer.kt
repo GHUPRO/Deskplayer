@@ -30,11 +30,11 @@ object AudioAnalyzer {
         0.5 - 0.5 * cos(2.0 * PI * i / (FFT_SIZE - 1))
     }
     private val bandStarts = IntArray(OUTPUT_BANDS) { band ->
-        Math.pow((FFT_SIZE / 2).toDouble(), band.toDouble() / OUTPUT_BANDS)
+        (1.0 + (FFT_SIZE / 2 - 1) * Math.pow(band.toDouble() / OUTPUT_BANDS, 1.35))
             .toInt().coerceIn(1, FFT_SIZE / 2 - 1)
     }
     private val bandEnds = IntArray(OUTPUT_BANDS) { band ->
-        Math.pow((FFT_SIZE / 2).toDouble(), (band + 1).toDouble() / OUTPUT_BANDS)
+        (1.0 + (FFT_SIZE / 2 - 1) * Math.pow((band + 1).toDouble() / OUTPUT_BANDS, 1.35))
             .toInt().coerceIn(bandStarts[band] + 1, FFT_SIZE / 2)
     }
     private val twiddleReal = DoubleArray(FFT_SIZE / 2) { cos(-2.0 * PI * it / FFT_SIZE) }
@@ -43,6 +43,7 @@ object AudioAnalyzer {
         Integer.reverse(it) ushr (32 - Integer.numberOfTrailingZeros(FFT_SIZE))
     }
     private val previousSpectrum = FloatArray(OUTPUT_BANDS)
+    private val amplitudeScale = 2.0 / hann.sum()
 
     @Volatile
     var latestFrame = AudioAnalysisFrame(
@@ -112,7 +113,8 @@ object AudioAnalyzer {
 
         val spectrum = FloatArray(OUTPUT_BANDS)
 
-        // 频率范围映射为 200 个对数频段
+        // Mildly nonlinear bands, with an amplitude calibration independent of window size.
+        var flux = 0f
         for (band in 0 until OUTPUT_BANDS) {
             val start = bandStarts[band]
             val end = bandEnds[band]
@@ -130,25 +132,15 @@ object AudioAnalyzer {
 
             val average = sum / (end - start)
 
-            // 压缩动态范围，避免少数频段过强
-            spectrum[band] =
-                (ln(1.0 + average * 0.08) / ln(2.0))
-                    .toFloat()
-                    .coerceIn(0f, 1f)
-        }
+            // A continuous soft transfer, NOT hard clipping to 1.0.
+            // Keep absolute spectral dynamics across tracks.
+            spectrum[band] = kotlin.math.ln1p(8.0 * average * amplitudeScale).toFloat()
 
-        // 计算频谱正向变化量，作为节拍候选强度
-        var flux = 0f
-
-        for (i in spectrum.indices) {
-            flux += maxOf(
-                0f,
-                spectrum[i] - previousSpectrum[i]
-            )
-        }
-
-        for (i in spectrum.indices) {
-            previousSpectrum[i] = spectrum[i]
+            // A separate bounded envelope for the centre ball.
+            val beatAmplitude = (ln(1.0 + average * 0.08) / ln(2.0))
+                .toFloat().coerceIn(0f, 1f)
+            flux += maxOf(0f, beatAmplitude - previousSpectrum[band])
+            previousSpectrum[band] = beatAmplitude
         }
 
         return AudioAnalysisFrame(

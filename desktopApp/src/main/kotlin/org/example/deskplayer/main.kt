@@ -193,10 +193,7 @@ fun SongList() {
                         .fillMaxWidth()
                         .padding(vertical = 3.dp).height(50.dp).background(color = Color.Blue),colors = buttonColors(Color(0xFF00BCFF)),
                     onClick = {
-                        AudioPlayer.play(music.path)
-                        currentMusicName = music.name
-                        currentMusicIndex =
-                            MusicLibrary.musicList.indexOf(music)
+                        playMusicAt(MusicLibrary.musicList.indexOf(music))
                     }
                 ) {
                     Text(
@@ -218,34 +215,49 @@ fun formatTime(seconds: Long): String {
 }
 
 
-fun upMusicPlay(){
-    if (MusicLibrary.musicList.isEmpty()) return
-    currentMusicIndex = currentMusicIndex.coerceIn(0, MusicLibrary.musicList.lastIndex)
-    if (currentMusicIndex == 0) {
-        currentMusicIndex = MusicLibrary.musicList.size - 1
-    } else {
-        currentMusicIndex--
-    }
-    currentMusicName = MusicLibrary.musicList[(currentMusicIndex)].name
-    AudioPlayer.play(MusicLibrary.musicList[currentMusicIndex].path)
-}
-fun nextMusicPlay(){
-    if (MusicLibrary.musicList.isEmpty()) return
-    currentMusicIndex = currentMusicIndex.coerceIn(0, MusicLibrary.musicList.lastIndex)
-    currentMusicIndex = MusicLibrary.musicList.indexOf(MusicLibrary.musicList[(currentMusicIndex + 1) % MusicLibrary.musicList.size])
-    currentMusicName = MusicLibrary.musicList[(currentMusicIndex)].name
-    AudioPlayer.play(MusicLibrary.musicList[currentMusicIndex].path)
-}
-fun stillMusicPlay(){
-    val music = MusicLibrary.musicList.getOrNull(currentMusicIndex) ?: return
+private fun selectedMusicIndex(): Int =
+    MusicLibrary.musicList.indexOfFirst { it.path == AudioPlayer.currentPath.value }
+
+private fun playMusicAt(index: Int) {
+    val music = MusicLibrary.musicList.getOrNull(index) ?: return
+    currentMusicIndex = index
+    currentMusicName = music.name
     AudioPlayer.play(music.path)
 }
-fun randomMusicPlay(){
-    if (MusicLibrary.musicList.isEmpty()) return
-    currentMusicIndex = currentMusicIndex.coerceIn(0, MusicLibrary.musicList.lastIndex)
-    currentMusicIndex = MusicLibrary.musicList.indexOf(MusicLibrary.musicList[(currentMusicIndex + Random.nextInt(MusicLibrary.musicList.size))%MusicLibrary.musicList.size])
-    currentMusicName = MusicLibrary.musicList[(currentMusicIndex)].name
-    AudioPlayer.play(MusicLibrary.musicList[currentMusicIndex].path)
+
+fun upMusicPlay() {
+    val count = MusicLibrary.musicList.size
+    if (count == 0) return
+    val current = selectedMusicIndex()
+    playMusicAt(if (current <= 0) count - 1 else current - 1)
+}
+
+fun nextMusicPlay() {
+    val count = MusicLibrary.musicList.size
+    if (count == 0) return
+    playMusicAt((selectedMusicIndex() + 1) % count)
+}
+
+fun stillMusicPlay() {
+    val current = selectedMusicIndex()
+    playMusicAt(if (current >= 0) current else 0)
+}
+
+fun randomMusicPlay() {
+    val count = MusicLibrary.musicList.size
+    if (count == 0) return
+    val current = selectedMusicIndex()
+    if (count == 1 || current < 0) {
+        playMusicAt(Random.nextInt(count))
+        return
+    }
+    // Draw uniformly from all indices except the currently playing track.
+    val candidate = Random.nextInt(count - 1)
+    playMusicAt(if (candidate >= current) candidate + 1 else candidate)
+}
+
+private fun manualNextMusic() {
+    if (currentPlayMode == "随机") randomMusicPlay() else nextMusicPlay()
 }
 
 fun nextPlayMode(){
@@ -410,7 +422,7 @@ fun PlayerBar(showB: Boolean,showT: Boolean) {
                 }
 
                 Button(onClick = {
-                    nextMusicPlay()
+                    manualNextMusic()
                 }, modifier = Modifier.background(Color(0xFFD9FAFF)),colors = buttonColors(Color(0xFF00BCFF))) {
                     Text("下一首")
                 }

@@ -100,12 +100,14 @@ object AudioPlayer {
                     var size = 0
                     var timestamp = 0L
                     var eof = false
-                    var submittedEndFrame = line.longFramePosition
+                    var eofWaitStarted = 0L
+                    val eofTimeoutNanos = (line.bufferSize.toLong() * 1_000_000_000L /
+                        (44100L * 4L)) + 750_000_000L
                     while (active === session) {
                         val requested = session.seek.getAndSet(-1L)
                         if (requested >= 0L) {
                             line.flush()
-                            submittedEndFrame = line.longFramePosition
+                            eofWaitStarted = 0L
                             decoder.setTimestamp(requested)
                             AudioAnalyzer.reset()
                             offset = 0
@@ -119,6 +121,7 @@ object AudioPlayer {
                         }
 
                         if (session.paused) {
+                            eofWaitStarted = 0L
                             if (running) {
                                 line.stop()
                                 running = false
@@ -133,9 +136,12 @@ object AudioPlayer {
 
                         if (offset == size) {
                             if (eof) {
-                                // Wait until the device has consumed the submitted frames.
-                                // Keep polling commands rather than blocking in drain().
-                                if (line.longFramePosition >= submittedEndFrame) {
+                                // Java Sound mixers do not all report exact frame positions.
+                                // Poll queue capacity, with a bounded fallback, without blocking commands.
+                                val now = System.nanoTime()
+                                if (eofWaitStarted == 0L) eofWaitStarted = now
+                                if (line.available() >= line.bufferSize ||
+                                    now - eofWaitStarted >= eofTimeoutNanos) {
                                     synchronized(lock) {
                                         if (active === session && !session.paused && session.seek.get() < 0L) {
                                             completed = true
@@ -180,7 +186,6 @@ object AudioPlayer {
                         if (count > 0) {
                             val written = line.write(pcm, offset, count)
                             offset += written
-                            submittedEndFrame += written / 4
                             if (offset == size) publish(session) {
                                 updatePosition(session, timestamp)
                             }
@@ -217,9 +222,9 @@ object AudioPlayer {
                 synchronized(lock) {
                     if (active === session && !session.paused && session.seek.get() < 0L) {
                         when (currentPlayMode) {
-                            "顺序" -> nextMusicPlay()
                             "单曲" -> stillMusicPlay()
                             "随机" -> randomMusicPlay()
+                            else -> nextMusicPlay()
                         }
                     }
                 }

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -166,6 +167,13 @@ private fun BackgroundLayer(
 }
 
 // 多层复合音频光环
+// Inspired by osu!lazer LogoVisualisation: logical bar lengths, low-opacity
+// additive layers, a dead zone and time-based decay (independent implementation).
+// https://github.com/ppy/osu/blob/master/osu.Game/Screens/Menu/LogoVisualisation.cs
+private const val RAY_COUNT = 200
+private const val RAY_LENGTH_DP = 420f
+private const val RAY_DEAD_ZONE = 0.012f
+
 @Composable
 private fun SpectrumLayer(
     amplitudes: FloatArray,
@@ -175,150 +183,95 @@ private fun SpectrumLayer(
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    // 始终获取最新音频频谱
     val targetAmplitudes = rememberUpdatedState(amplitudes)
-
-// 保存逐帧插值后的频谱
-    val animatedAmplitudes = remember {
-        mutableStateOf(FloatArray(amplitudes.size))
-    }
-
-// 独立的逐帧插值循环
+    val animatedAmplitudes = remember { mutableStateOf(FloatArray(RAY_COUNT)) }
     LaunchedEffect(isPlaying) {
         if (!isPlaying) {
-            animatedAmplitudes.value = FloatArray(targetAmplitudes.value.size)
+            animatedAmplitudes.value = FloatArray(RAY_COUNT)
             return@LaunchedEffect
         }
-        var current = animatedAmplitudes.value.copyOf()
-        var lastFrameTime = 0L
-
+        val current = FloatArray(RAY_COUNT)
+        var lastFrame = withFrameNanos { it }
         while (true) {
-            val frameTime = withFrameNanos { it }
-
-            val deltaTime = if (lastFrameTime == 0L) {
-                0f
-            } else {
-                ((frameTime - lastFrameTime) / 1_000_000_000f)
-                    .coerceIn(0f, 0.05f)
-            }
-
-            lastFrameTime = frameTime
-
+            val now = withFrameNanos { it }
+            val dt = ((now - lastFrame) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            lastFrame = now
             val target = targetAmplitudes.value
-
-            if (current.size != target.size) {
-                current = FloatArray(target.size)
-            }
-
-            val attack = 1f - exp(-deltaTime / 0.025f)
-            val release = 1f - exp(-deltaTime / 0.09f)
+            val attack = 1f - exp(-dt / 0.018f)
+            val release = 1f - exp(-dt / 0.12f)
             for (i in current.indices) {
-                val difference = target[i] - current[i]
-
-                // 上升快速，下降缓慢
-                val factor = if (difference > 0f) attack else release
-
-                current[i] += difference * factor
+                val raw = target.getOrElse(i) { 0f }
+                val value = if (raw.isFinite()) raw.coerceAtLeast(0f) else 0f
+                val diff = value - current[i]
+                current[i] += diff * if (diff > 0f) attack else release
             }
-
-            // 更新绘制数据，不直接替换音频目标数据
             animatedAmplitudes.value = current.copyOf()
         }
     }
 
-    val rayCount = 180
-    val directions = remember { Array(rayCount) { i ->
-        val angle = 2.0 * PI * i / rayCount
-        Offset(cos(angle).toFloat(), sin(angle).toFloat())
-    } }
-    val strengths = remember { FloatArray(rayCount) }
-    val lengths = remember { FloatArray(rayCount) }
-    val ringAlpha = remember { floatArrayOf(0.95f, 0.65f, 0.55f, 0.40f) }
-    val ringColors = remember { listOf(OsuPink, OsuBlue, OsuPurple, Color.White) }
+    val directions = remember {
+        Array(RAY_COUNT) { i ->
+            val angle = 2.0 * PI * i / RAY_COUNT
+            Offset(cos(angle).toFloat(), sin(angle).toFloat())
+        }
+    }
+    val lengths = remember { FloatArray(RAY_COUNT) }
+    val levels = remember { FloatArray(RAY_COUNT) }
+    val sorted = remember { FloatArray(RAY_COUNT) }
 
     Canvas(modifier = modifier) {
         val center = Offset(size.width / 2f, size.height / 2f)
-        val minSide = size.minDimension
-
         val beat = beatStrength.coerceIn(0f, 1f)
-
-        // 与中心圆球使用相同的节拍缩放
-        val radius = minSide * 0.16f * (1f + beat * 0.8f)
-
-        val safeRms = if (isPlaying) rms.coerceIn(0f, 1f) else 0f
-        val safeBeat = beatStrength.coerceIn(0f, 1f)
-        val currentAmplitudes = animatedAmplitudes.value
+        // Match the logo's instantaneous radius, including its RMS scaling.
+        val radius = size.minDimension * 0.155f * (1f + beat * 0.8f) *
+            (1f + (if (isPlaying) rms.coerceIn(0f, 1f) else 0f) * 0.025f)
+        // Fixed logical length, NOT a fraction of the available window or remaining space.
+        val lengthScale = RAY_LENGTH_DP.dp.toPx() * (1f + beat * 0.30f)
+        val spectrum = animatedAmplitudes.value
+        spectrum.copyInto(sorted)
+        sorted.sort()
+        // Suppress the broad spectral floor; retain peaks without normalizing them
+        // to the maximum. Loud passages can still extend beyond the viewport.
+        val floor = sorted[RAY_COUNT / 2] * 0.90f + RAY_DEAD_ZONE
         val rotation = elapsed.floatValue * (2f * PI.toFloat() / 32f)
         val c = cos(rotation)
         val s = sin(rotation)
+        // Leave a visible gap between bars even in a small window.
+        val width = minOf(1.5f.dp.toPx(), radius * (2f * PI.toFloat() / RAY_COUNT) * 0.55f)
 
-        // Interpolate once and reuse the same ray geometry for all four rings.
-        for (i in 0 until rayCount) {
-            val raw = if (currentAmplitudes.isEmpty()) 0f else {
-                val index = i % currentAmplitudes.size
-                val prev = (index - 1 + currentAmplitudes.size) % currentAmplitudes.size
-                val next = (index + 1) % currentAmplitudes.size
-                (currentAmplitudes[prev] * 0.2f + currentAmplitudes[index] * 0.6f +
-                    currentAmplitudes[next] * 0.2f).coerceIn(0f, 1f)
-            }
-            val amplitude = raw * raw * 1.8f
-            strengths[i] = amplitude
-            lengths[i] = minSide * 2f *
-                (0.005f + sqrt(amplitude).pow(1.5f) * 0.045f + safeRms * 0.006f) *
-                (1f + beat * 0.30f)
+        for (i in 0 until RAY_COUNT) {
+            val level = (spectrum[i] - floor).coerceAtLeast(0f)
+            levels[i] = level
+            lengths[i] = level * lengthScale
         }
 
-        for (ringIndex in 0 until 4) {
-            val color = ringColors[ringIndex]
-            val alpha = ringAlpha[ringIndex]
-
-            // 柔光底层
-            drawCircle(
-                color = color.copy(alpha = alpha * 0.12f),
-                radius = radius,
-                center = center,
-                style = Stroke(width = 8f)
-            )
-
-            for (i in 0 until rayCount) {
-                val dir = directions[(i + ringIndex * (rayCount / 4)) % rayCount]
+        // Four complete rings, identical radius and geometry, 90-degree offsets.
+        // Low opacity avoids a white disc when the four layers overlap.
+        for (ring in 0 until 4) {
+            for (i in 0 until RAY_COUNT) {
+                val length = lengths[i]
+                if (length < 1f || width <= 0f) continue
+                val dir = directions[(i + ring * (RAY_COUNT / 4)) % RAY_COUNT]
                 val dx = dir.x * c - dir.y * s
                 val dy = dir.x * s + dir.y * c
-                val amplitude = strengths[i]
-                val endRadius = radius + lengths[i]
-                val start = Offset(center.x + dx * radius, center.y + dy * radius)
-                val end = Offset(center.x + dx * endRadius, center.y + dy * endRadius)
-
-                // 外层柔光
+                val endRadius = radius + length
+                val level = levels[i]
+                val alpha = 0.06f + 0.14f * (level / (level + 0.15f))
                 drawLine(
-                    color = color.copy(
-                        alpha = alpha * (0.10f + amplitude * 0.18f)
-                    ),
-                    start = start,
-                    end = end,
-                    strokeWidth = 5f,
-                    cap = StrokeCap.Round
-                )
-
-                // 射线主体
-                drawLine(
-                    color = color.copy(
-                        alpha = (alpha * (0.35f + amplitude * 0.65f)).coerceIn(0f, 1f)
-                    ),
-                    start = start,
-                    end = end,
-                    strokeWidth = 1.5f,
-                    cap = StrokeCap.Round
+                    color = Color.White.copy(alpha = alpha),
+                    start = Offset(center.x + dx * radius, center.y + dy * radius),
+                    end = Offset(center.x + dx * endRadius, center.y + dy * endRadius),
+                    strokeWidth = width,
+                    cap = StrokeCap.Butt,
+                    blendMode = androidx.compose.ui.graphics.BlendMode.Plus
                 )
             }
         }
-
-        // 四圈共用的基础圆环
         drawCircle(
-            color = Color.White.copy(alpha = 0.12f + safeBeat * 0.08f),
+            color = Color.White.copy(alpha = 0.10f + beat * 0.08f),
             radius = radius,
             center = center,
-            style = Stroke(width = 1f)
+            style = Stroke(width = 1f.dp.toPx())
         )
     }
 }
