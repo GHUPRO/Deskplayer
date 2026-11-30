@@ -173,6 +173,8 @@ private fun BackgroundLayer(
 private const val RAY_COUNT = 200
 private const val RAY_LENGTH_DP = 420f
 private const val RAY_DEAD_ZONE = 0.012f
+private const val RAY_COMPRESSION_KNEE = 0.12f
+private const val RAY_COMPRESSION_STRENGTH = 0.45f
 
 @Composable
 private fun SpectrumLayer(
@@ -242,7 +244,11 @@ private fun SpectrumLayer(
         for (i in 0 until RAY_COUNT) {
             val level = (spectrum[i] - floor).coerceAtLeast(0f)
             levels[i] = level
-            lengths[i] = level * lengthScale
+            // Soft-knee compression: preserve zero and ordering, lift weak rays
+            // slightly and reduce strong peaks without imposing a maximum length.
+            val compressed = level * ((1f + level / RAY_COMPRESSION_KNEE) * 0.5f)
+                .pow(-RAY_COMPRESSION_STRENGTH)
+            lengths[i] = compressed * lengthScale
         }
 
         // Four complete rings, identical radius and geometry, 90-degree offsets.
