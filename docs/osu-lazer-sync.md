@@ -36,3 +36,5 @@ Realm Kotlin JVM 的 realm_open 自动注册初始化回调，与 IMMUTABLE 模�
 - https://github.com/ppy/osu/blob/master/osu.Game/Graphics/Containers/BeatSyncedContainer.cs
 - https://github.com/ppy/osu-resources/tree/81408e476c3a2e5a0767bfa778e684f0553af169
 - https://github.com/ppy/osu-resources/blob/81408e476c3a2e5a0767bfa778e684f0553af169/LICENCE.md
+
+音量面板使用固定宽度 Popup 而非 DropdownMenu，避免 Slider / SubcomposeLayout 的 intrinsic measurement 异常。点击面板外或 Esc 关闭，音量实时更新。原始 WAV 已提交至 src/main/resources/beat-samples/，无需另外下载。

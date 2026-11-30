@@ -30,7 +30,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.Button
-import androidx.compose.material.DropdownMenu
+import androidx.compose.material.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material.Slider
 import androidx.compose.material.SliderDefaults
 import androidx.compose.material.Text
@@ -264,34 +269,55 @@ fun CtList(syncState: OsuSyncUiState, scope: kotlinx.coroutines.CoroutineScope) 
 
 
 // Independent UI scope; changing volume does not recompose the player or list.
+// A regular Popup with explicit constraints avoids Material DropdownMenu's
+// intrinsic measurement of Slider's SubcomposeLayout.
 @Composable
 private fun LogoVolumeButton() {
     var expanded by remember { mutableStateOf(false) }
     val volume = AudioPlayer.logoSoundVolume.floatValue
+    val percent = kotlin.math.round(volume * 100).toInt()
+    val popupOffset = with(LocalDensity.current) { 50.dp.roundToPx() }
     Box {
         Button(
             onClick = { expanded = !expanded },
             modifier = Modifier.height(50.dp),
             colors = buttonColors(Color(0xFF00BCFF))
         ) {
-            Text("音效 " + kotlin.math.round(volume * 100).toInt() + "%")
+            Text("音效 " + percent + "%")
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            Column(Modifier.width(220.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("打击音效音量")
-                Slider(
-                    value = volume,
-                    onValueChange = AudioPlayer::setLogoSoundVolume,
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color(0xFF00BCFF),
-                        activeTrackColor = Color(0xFF00BCFF)
-                    )
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("0%")
-                    Text(kotlin.math.round(volume * 100).toInt().toString() + "%")
-                    Text("100%")
+        if (expanded) {
+            Popup(
+                alignment = Alignment.TopStart,
+                offset = IntOffset(0, popupOffset),
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                Surface(
+                    modifier = Modifier.width(240.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF20204B),
+                    contentColor = Color.White,
+                    elevation = 8.dp
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text("打击音效音量")
+                        Slider(
+                            value = volume,
+                            onValueChange = AudioPlayer::setLogoSoundVolume,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFF00BCFF),
+                                activeTrackColor = Color(0xFF00BCFF),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                            )
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("0%")
+                            Text(percent.toString() + "%")
+                            Text("100%")
+                        }
+                    }
                 }
             }
         }
