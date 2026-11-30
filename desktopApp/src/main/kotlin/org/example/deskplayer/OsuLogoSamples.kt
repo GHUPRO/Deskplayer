@@ -1,48 +1,36 @@
 package org.example.deskplayer
 
-import java.io.File
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
-import kotlin.math.exp
-import kotlin.math.sin
 import kotlin.random.Random
 
-// Optional original non-commercial samples, downloaded by fetchOsuLogoSamples.
-// Fallback sounds are independent generated tones; no network during playback.
+// Only the two exact original WAVs are used. Both are bundled resources,
+// 44100 Hz, signed little-endian 16-bit stereo; no synthesis or resampling.
 internal object OsuLogoSamples {
-    private val directory = File(System.getProperty("user.home"), ".deskplayer/beat-samples")
-    private val format = AudioFormat(44100f, 16, 2, true, false)
-    val heartbeat: ShortArray by lazy { load("osu-logo-heartbeat.wav", false) }
-    val downbeat: ShortArray by lazy { load("osu-logo-downbeat.wav", true) }
+    val heartbeat: ShortArray? by lazy { load("osu-logo-heartbeat.wav") }
+    val downbeat: ShortArray? by lazy { load("osu-logo-downbeat.wav") }
 
-    private fun load(name: String, heavy: Boolean): ShortArray {
-        val file = File(directory, name)
-        if (file.isFile) {
-            try {
-                AudioSystem.getAudioInputStream(file).use { raw ->
-                    AudioSystem.getAudioInputStream(format, raw).use { pcm ->
-                        val bytes = pcm.readNBytes(44100 * 4 * 3)
-                        if (bytes.size >= 4) {
-                            return ShortArray(bytes.size / 4 * 2) { i ->
-                                val j = i * 2
-                                ((bytes[j].toInt() and 255) or (bytes[j+1].toInt() shl 8)).toShort()
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                System.err.println("DeskPlayer: cannot load " + name + "; using generated click: " + e.message)
+    private fun load(name: String): ShortArray? = try {
+        val url = checkNotNull(OsuLogoSamples::class.java.getResource("/beat-samples/" + name)) {
+            "Missing packaged sample: " + name
+        }
+        AudioSystem.getAudioInputStream(url).use { pcm ->
+            val format = pcm.format
+            require(format.encoding == AudioFormat.Encoding.PCM_SIGNED &&
+                format.sampleRate == 44100f && format.sampleSizeInBits == 16 &&
+                format.channels == 2 && format.frameSize == 4 && !format.isBigEndian) {
+                "Unexpected WAV format: " + format
+            }
+            val bytes = pcm.readNBytes(44100 * 4 * 3)
+            require(bytes.isNotEmpty() && bytes.size % 4 == 0)
+            ShortArray(bytes.size / 2) { i ->
+                val j = i * 2
+                ((bytes[j].toInt() and 255) or (bytes[j+1].toInt() shl 8)).toShort()
             }
         }
-        val frames = if (heavy) 6615 else 4410
-        val frequency = if (heavy) 105.0 else 180.0
-        return ShortArray(frames * 2) { i ->
-            val t = (i / 2) / 44100.0
-            val attack = (t / 0.002).coerceIn(0.0, 1.0)
-            val tone = sin(2 * Math.PI * frequency * t) +
-                0.4 * sin(2 * Math.PI * frequency * 2.7 * t) * exp(-t / 0.009)
-            (tone * exp(-t / 0.025) * attack * 12000).toInt().toShort()
-        }
+    } catch (e: Exception) {
+        System.err.println("DeskPlayer: beat sample unavailable: " + name + ": " + e.message)
+        null
     }
 }
 
@@ -59,11 +47,12 @@ internal class OsuLogoSampleMixer(private val map: OsuBeatmap) {
         lastBeat = Double.NEGATIVE_INFINITY
     }
 
-    fun mix(pcm: ByteArray, size: Int, startMs: Double, enabled: Boolean) {
+    fun mix(pcm: ByteArray, size: Int, startMs: Double, enabled: Boolean, volume: Float) {
         if (!enabled) {
             reset()
             return
         }
+        val gain = volume.coerceIn(0f, 1f).toDouble()
         val frames = size / 4
         if (frames == 0 || !startMs.isFinite()) return
         val endMs = startMs + frames * 1000.0 / 44100.0
@@ -74,10 +63,12 @@ internal class OsuLogoSampleMixer(private val map: OsuBeatmap) {
             val time = startMs + frame * 1000.0 / 44100.0
             val beat = next
             if (beat != null && beat.timeMs < endMs && beat.timeMs <= time + 1000.0 / 44100.0) {
-                if (voices.size >= 8) voices.removeAt(0)
                 val sample = if (beat.downbeat) OsuLogoSamples.downbeat else OsuLogoSamples.heartbeat
-                val rate = if (beat.downbeat) 1.0 else Random.nextDouble(0.95, 1.05)
-                voices.add(Voice(sample, rate))
+                if (sample != null) {
+                    if (voices.size >= 8) voices.removeAt(0)
+                    val rate = if (beat.downbeat) 1.0 else Random.nextDouble(0.95, 1.05)
+                    voices.add(Voice(sample, rate))
+                }
                 lastBeat = beat.timeMs
                 next = map.nextMenuBeat(lastBeat + 0.001)
             }
@@ -101,14 +92,16 @@ internal class OsuLogoSampleMixer(private val map: OsuBeatmap) {
                 v--
             }
             val i = frame * 4
-            addSample(pcm, i, left)
-            addSample(pcm, i+2, right)
+            if (gain > 0.0) {
+                addSample(pcm, i, left * gain)
+                addSample(pcm, i+2, right * gain)
+            }
         }
     }
 
     private fun addSample(pcm: ByteArray, i: Int, value: Double) {
         val music = ((pcm[i].toInt() and 255) or (pcm[i+1].toInt() shl 8)).toShort().toInt()
-        val mixed = (music + value * 0.35).toInt().coerceIn(-32768, 32767)
+        val mixed = (music + value).toInt().coerceIn(-32768, 32767)
         pcm[i] = mixed.toByte()
         pcm[i+1] = (mixed shr 8).toByte()
     }

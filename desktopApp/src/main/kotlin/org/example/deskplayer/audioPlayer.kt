@@ -40,6 +40,15 @@ object AudioPlayer {
     val hasOsuTiming = mutableStateOf(false)
     val logoFlash = mutableStateOf(0f)
     @Volatile private var logoSoundOn = false
+    private val logoVolumeState = androidx.compose.runtime.mutableFloatStateOf(0.35f)
+    val logoSoundVolume: androidx.compose.runtime.FloatState get() = logoVolumeState
+    @Volatile private var logoGain = 0.35f
+
+    fun setLogoSoundVolume(value: Float) {
+        val normalized = value.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: return
+        logoGain = normalized
+        logoVolumeState.floatValue = normalized
+    }
 
     fun toggleLogoSound() {
         synchronized(lock) {
@@ -196,7 +205,7 @@ object AudioPlayer {
                                 pcm[i++] = (value shr 8).toByte()
                             }
                             timestamp = decoder.timestamp
-                            logoMixer?.mix(pcm, size, timestamp / 1000.0, logoSoundOn)
+                            logoMixer?.mix(pcm, size, timestamp / 1000.0, logoSoundOn, logoGain)
                         }
 
                         // Only write the available, frame-aligned portion so pause/seek/stop

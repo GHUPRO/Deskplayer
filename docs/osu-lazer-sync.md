@@ -25,11 +25,11 @@ Realm Kotlin JVM 的 realm_open 自动注册初始化回调，与 IMMUTABLE 模�
 
 点击中央圆球内部切换音效（默认关闭、应用运行期间有效）。普通拍及小节重拍不同音色，普通拍随机 ±5% 播放速率；开启时圆球按同一谱面节拍白闪。仅有有效 osu! TimingPoints 的曲目触发，普通歌曲保留原 FFT 动画。滚动时仍冻结可视化，不中断音频。音效在现有播放工作线程内混入音乐 PCM，暂停/拖动/切歌遵循 Session 生命周期，已提交声卡的短缓冲无法立即撤回。
 
-原版资源为 ppy/osu-resources 的 CC BY-NC 4.0 音效，非商业用途可执行：
+原版资源为 ppy/osu-resources 的 CC BY-NC 4.0 音效。用户提供的两份 WAV 与固定版本原件的 Git blob SHA-1 完全一致，构建时自动校验并打包到 classpath，运行时不联网，也不生成任何合成备用声音。资源找不到时音效静音并记录错误，不影响音乐播放。
 
-    gradlew.bat :desktopApp:fetchOsuLogoSamples :desktopApp:run
+首次构建优先查找 desktopApp/beat-samples/ 和此前的用户 .deskplayer/beat-samples/ 目录；如均无原件则自动从固定版本下载。离线构建时，可将提供的两份 WAV 直接放入 desktopApp/beat-samples/。后续正常使用 gradlew.bat :desktopApp:run 即可。打包原件仅限符合 CC BY-NC 4.0 的非商业用途，商业发行须另外获得授权。
 
-下载固定版本原始 WAV 并校验 Git blob SHA-1，保存到用户 .deskplayer/beat-samples，不打包进 EXE、不在播放时联网。未下载或无法解码时使用独立合成的备用节拍音。下载后重新启动应用。原始音效不得用于商业发行，除非另获授权。
+顶部「音效 xx%」按钮展开独立音量滑块（0–100%，默认 35%），下一 PCM 帧生效；不改变音乐音量、节拍动画、FFT 或圆球开关状态。0% 仅静音音效，不关闭白闪。设置为本次应用运行期间有效。
 
 参考：
 - https://github.com/ppy/osu/blob/master/osu.Game/Screens/Menu/OsuLogo.cs
