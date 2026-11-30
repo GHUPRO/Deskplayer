@@ -1,10 +1,6 @@
 package org.example.deskplayer
 
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -32,7 +28,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import kotlin.math.pow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import kotlin.math.exp
@@ -47,36 +42,26 @@ fun OsuMenuVisual(
     modifier: Modifier = Modifier,
     amplitudes: FloatArray,
     rms: Float,
-    beatStrength: Float
+    beatStrength: Float,
+    isPlaying: Boolean = true
 ) {
-    val transition = rememberInfiniteTransition(label = "osu_animation")
-
-    // 背景缓慢运动
-    val backgroundPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(18000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "background_phase"
-    )
-
-    // 光环持续旋转
-    val ringPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(8000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ring_phase"
-    )
+    // A single animation clock, retained across pause/resume.
+    val elapsed = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            elapsed.floatValue = (elapsed.floatValue +
+                ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)) % 288f
+            last = now
+        }
+    }
 
     // Logo 呼吸
     // 节拍响应：圆球和射线圈共用同一个值
     val beatPulse by animateFloatAsState(
-        targetValue = beatStrength.coerceIn(0f, 1f),
+        targetValue = if (isPlaying) beatStrength.coerceIn(0f, 1f) else 0f,
         animationSpec = tween(
             durationMillis = 70,
             easing = LinearEasing
@@ -89,7 +74,7 @@ fun OsuMenuVisual(
         contentAlignment = Alignment.Center
     ) {
         BackgroundLayer(
-            phase = backgroundPhase,
+            elapsed = elapsed,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -97,13 +82,14 @@ fun OsuMenuVisual(
             amplitudes = amplitudes,
             rms = rms,
             beatStrength = beatPulse,
-            phase = ringPhase,
+            elapsed = elapsed,
+            isPlaying = isPlaying,
             modifier = Modifier.fillMaxSize()
         )
 
         LogoLayer(
             beatStrength = beatPulse,
-            rms = rms,
+            rms = if (isPlaying) rms else 0f,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -119,7 +105,7 @@ fun OsuMenuVisual(
 // 背景：渐变 + 漂浮三角形
 @Composable
 private fun BackgroundLayer(
-    phase: Float,
+    elapsed: androidx.compose.runtime.FloatState,
     modifier: Modifier = Modifier
 ) {
     val triangles = remember {
@@ -133,6 +119,7 @@ private fun BackgroundLayer(
     }
 
     Canvas(modifier = modifier) {
+        val phase = elapsed.floatValue * (2f * PI.toFloat() / 18f)
         val w = size.width
         val h = size.height
 
@@ -184,7 +171,8 @@ private fun SpectrumLayer(
     amplitudes: FloatArray,
     rms: Float,
     beatStrength: Float,
-    phase: Float,
+    elapsed: androidx.compose.runtime.FloatState,
+    isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
     // 始终获取最新音频频谱
@@ -196,8 +184,12 @@ private fun SpectrumLayer(
     }
 
 // 独立的逐帧插值循环
-    LaunchedEffect(Unit) {
-        var current = FloatArray(amplitudes.size)
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) {
+            animatedAmplitudes.value = FloatArray(targetAmplitudes.value.size)
+            return@LaunchedEffect
+        }
+        var current = animatedAmplitudes.value.copyOf()
         var lastFrameTime = 0L
 
         while (true) {
@@ -218,17 +210,13 @@ private fun SpectrumLayer(
                 current = FloatArray(target.size)
             }
 
+            val attack = 1f - exp(-deltaTime / 0.025f)
+            val release = 1f - exp(-deltaTime / 0.09f)
             for (i in current.indices) {
                 val difference = target[i] - current[i]
 
                 // 上升快速，下降缓慢
-                val timeConstant = if (difference > 0f) {
-                    0.025f
-                } else {
-                    0.09f
-                }
-
-                val factor = 1f - exp(-deltaTime / timeConstant)
+                val factor = if (difference > 0f) attack else release
 
                 current[i] += difference * factor
             }
@@ -238,6 +226,16 @@ private fun SpectrumLayer(
         }
     }
 
+    val rayCount = 180
+    val directions = remember { Array(rayCount) { i ->
+        val angle = 2.0 * PI * i / rayCount
+        Offset(cos(angle).toFloat(), sin(angle).toFloat())
+    } }
+    val strengths = remember { FloatArray(rayCount) }
+    val lengths = remember { FloatArray(rayCount) }
+    val ringAlpha = remember { floatArrayOf(0.95f, 0.65f, 0.55f, 0.40f) }
+    val ringColors = remember { listOf(OsuPink, OsuBlue, OsuPurple, Color.White) }
+
     Canvas(modifier = modifier) {
         val center = Offset(size.width / 2f, size.height / 2f)
         val minSide = size.minDimension
@@ -246,58 +244,31 @@ private fun SpectrumLayer(
 
         // 与中心圆球使用相同的节拍缩放
         val radius = minSide * 0.16f * (1f + beat * 0.8f)
-        val rayCount = 180
 
-        val safeRms = rms.coerceIn(0f, 1f)
+        val safeRms = if (isPlaying) rms.coerceIn(0f, 1f) else 0f
         val safeBeat = beatStrength.coerceIn(0f, 1f)
+        val currentAmplitudes = animatedAmplitudes.value
+        val rotation = elapsed.floatValue * (2f * PI.toFloat() / 32f)
+        val c = cos(rotation)
+        val s = sin(rotation)
 
-        // 四圈的视觉样式：半径和射线长度完全一致
-        val ringColors = listOf(
-            OsuPink,
-            OsuBlue,
-            OsuPurple,
-            Color(0xFFFFFFFF)
-        )
-
-        val ringAlpha = listOf(
-            0.95f,
-            0.65f,
-            0.55f,
-            0.40f
-        )
-
-        // 四个射线圈的起始角度
-        val startAngles = listOf(
-            0f,
-            90f,
-            180f,
-            270f
-        )
-
-        // 四圈同步旋转
-        val rotation = phase * 0.25f
-
-        // 读取同一份频谱数据
-        fun getAmplitude(index: Int): Float {
-            if (amplitudes.isEmpty()) return 0f
-
-            val i = index % amplitudes.size
-            val prev = (i - 1 + amplitudes.size) % amplitudes.size
-            val next = (i + 1) % amplitudes.size
-
-            return (
-                    amplitudes[prev] * 0.2f +
-                            amplitudes[i] * 0.6f +
-                            amplitudes[next] * 0.2f
-                    ).coerceIn(0f, 1f)
+        // Interpolate once and reuse the same ray geometry for all four rings.
+        for (i in 0 until rayCount) {
+            val raw = if (currentAmplitudes.isEmpty()) 0f else {
+                val index = i % currentAmplitudes.size
+                val prev = (index - 1 + currentAmplitudes.size) % currentAmplitudes.size
+                val next = (index + 1) % currentAmplitudes.size
+                (currentAmplitudes[prev] * 0.2f + currentAmplitudes[index] * 0.6f +
+                    currentAmplitudes[next] * 0.2f).coerceIn(0f, 1f)
+            }
+            val amplitude = raw * raw * 1.8f
+            strengths[i] = amplitude
+            lengths[i] = minSide * 2f *
+                (0.005f + sqrt(amplitude).pow(1.5f) * 0.045f + safeRms * 0.006f) *
+                (1f + beat * 0.30f)
         }
 
-        // 绘制四个完整射线圈
         for (ringIndex in 0 until 4) {
-            val baseAngle = Math.toRadians(
-                startAngles[ringIndex].toDouble()
-            ).toFloat()
-
             val color = ringColors[ringIndex]
             val alpha = ringAlpha[ringIndex]
 
@@ -310,31 +281,13 @@ private fun SpectrumLayer(
             )
 
             for (i in 0 until rayCount) {
-                val angle = (
-                        2.0 * PI * i / rayCount
-                        ).toFloat() + baseAngle + rotation
-
-                //val amplitude = getAmplitude(i)
-                val currentAmplitudes = animatedAmplitudes.value
-                val rawAmplitude = getAmplitude(i).coerceIn(0f, 1f)
-                val amplitude = rawAmplitude * rawAmplitude * 1.8f
-                val visualAmplitude = kotlin.math.sqrt(amplitude)
-
-                val rayLength = minSide * 2f * (0.005f + visualAmplitude.pow(1.5f) * 0.045f + safeRms * 0.006f) * (1f + beat * 0.30f)
-
-                // 四圈射线起点半径完全相同
-                val startRadius = radius
-                val endRadius = radius + rayLength
-
-                val start = Offset(
-                    center.x + kotlin.math.cos(angle) * startRadius,
-                    center.y + kotlin.math.sin(angle) * startRadius
-                )
-
-                val end = Offset(
-                    center.x + kotlin.math.cos(angle) * endRadius,
-                    center.y + kotlin.math.sin(angle) * endRadius
-                )
+                val dir = directions[(i + ringIndex * (rayCount / 4)) % rayCount]
+                val dx = dir.x * c - dir.y * s
+                val dy = dir.x * s + dir.y * c
+                val amplitude = strengths[i]
+                val endRadius = radius + lengths[i]
+                val start = Offset(center.x + dx * radius, center.y + dy * radius)
+                val end = Offset(center.x + dx * endRadius, center.y + dy * endRadius)
 
                 // 外层柔光
                 drawLine(
@@ -350,7 +303,7 @@ private fun SpectrumLayer(
                 // 射线主体
                 drawLine(
                     color = color.copy(
-                        alpha = alpha * (0.35f + amplitude * 0.65f)
+                        alpha = (alpha * (0.35f + amplitude * 0.65f)).coerceIn(0f, 1f)
                     ),
                     start = start,
                     end = end,

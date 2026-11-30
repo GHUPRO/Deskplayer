@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.v2.Window
 import androidx.compose.ui.window.application
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.example.deskplayer.MusicLibrary.decodeCover
 import org.example.deskplayer.MusicLibrary.loadAlbumCover
@@ -59,15 +58,12 @@ import org.example.deskplayer.PlayerState.currentPlayMode
 import org.example.deskplayer.PlayerState.currentProgress
 import org.example.deskplayer.PlayerState.modeIndex
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.runtime.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.ButtonDefaults.buttonColors
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.modifier.modifierLocalConsumer
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.FastOutSlowInEasing
 
 
 object PlayerState {
@@ -89,17 +85,12 @@ object PlayerState {
 fun main() = application {
     MusicLibrary.loadMusic()
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = { AudioPlayer.stop(); exitApplication() },
         title = "Deskplayer",
         minSize = DpSize(200.dp, 200.dp),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            OsuMenuVisual(
-                modifier = Modifier.fillMaxSize(),
-                amplitudes = AudioPlayer.spectrum.value,
-                rms = AudioPlayer.audioRms.value,
-                beatStrength = AudioPlayer.beatStrength.value
-            )
+            PlayerVisual()
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().fillMaxHeight().align(Alignment.BottomCenter)) {
                 val showList = maxHeight>= 500.dp
                 val showButton = maxWidth >= 900.dp
@@ -130,6 +121,17 @@ fun main() = application {
     }
 }
 
+
+@Composable
+private fun PlayerVisual() {
+    OsuMenuVisual(
+        modifier = Modifier.fillMaxSize(),
+        amplitudes = AudioPlayer.spectrum.value,
+        rms = AudioPlayer.audioRms.value,
+        beatStrength = AudioPlayer.beatStrength.value,
+        isPlaying = AudioPlayer.isPlaying.value
+    )
+}
 
 @Composable
 fun CtList() {
@@ -217,6 +219,8 @@ fun formatTime(seconds: Long): String {
 
 
 fun upMusicPlay(){
+    if (MusicLibrary.musicList.isEmpty()) return
+    currentMusicIndex = currentMusicIndex.coerceIn(0, MusicLibrary.musicList.lastIndex)
     if (currentMusicIndex == 0) {
         currentMusicIndex = MusicLibrary.musicList.size - 1
     } else {
@@ -226,14 +230,19 @@ fun upMusicPlay(){
     AudioPlayer.play(MusicLibrary.musicList[currentMusicIndex].path)
 }
 fun nextMusicPlay(){
+    if (MusicLibrary.musicList.isEmpty()) return
+    currentMusicIndex = currentMusicIndex.coerceIn(0, MusicLibrary.musicList.lastIndex)
     currentMusicIndex = MusicLibrary.musicList.indexOf(MusicLibrary.musicList[(currentMusicIndex + 1) % MusicLibrary.musicList.size])
     currentMusicName = MusicLibrary.musicList[(currentMusicIndex)].name
     AudioPlayer.play(MusicLibrary.musicList[currentMusicIndex].path)
 }
 fun stillMusicPlay(){
-    AudioPlayer.play(MusicLibrary.musicList[(currentMusicIndex)].path)
+    val music = MusicLibrary.musicList.getOrNull(currentMusicIndex) ?: return
+    AudioPlayer.play(music.path)
 }
 fun randomMusicPlay(){
+    if (MusicLibrary.musicList.isEmpty()) return
+    currentMusicIndex = currentMusicIndex.coerceIn(0, MusicLibrary.musicList.lastIndex)
     currentMusicIndex = MusicLibrary.musicList.indexOf(MusicLibrary.musicList[(currentMusicIndex + Random.nextInt(MusicLibrary.musicList.size))%MusicLibrary.musicList.size])
     currentMusicName = MusicLibrary.musicList[(currentMusicIndex)].name
     AudioPlayer.play(MusicLibrary.musicList[currentMusicIndex].path)
@@ -247,12 +256,6 @@ fun nextPlayMode(){
 
 @Composable
 fun PlayerBar(showB: Boolean,showT: Boolean) {
-    LaunchedEffect(Unit) {
-        while (true) {
-            AudioPlayer.updateProgress()
-            delay(200.milliseconds)
-        }
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -267,10 +270,14 @@ fun PlayerBar(showB: Boolean,showT: Boolean) {
             mutableStateOf<ImageBitmap?>(null)
         }
 
-        LaunchedEffect(MusicLibrary.musicList[currentMusicIndex].path) {
-            cover = withContext(Dispatchers.IO) {
-                loadAlbumCover(MusicLibrary.musicList[currentMusicIndex].path)?.let {
-                    decodeCover(it)
+        val coverPath = AudioPlayer.currentPath.value.ifEmpty {
+            MusicLibrary.musicList.getOrNull(currentMusicIndex)?.path.orEmpty()
+        }
+        LaunchedEffect(coverPath) {
+            cover = null
+            if (coverPath.isNotEmpty()) {
+                cover = withContext(Dispatchers.IO) {
+                    loadAlbumCover(coverPath)?.let { decodeCover(it) }
                 }
             }
         }
