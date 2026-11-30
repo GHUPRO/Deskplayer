@@ -13,7 +13,7 @@ import javax.sound.sampled.AudioSystem
 import javax.swing.SwingUtilities
 
 object AudioPlayer {
-    private class Session(val path: String) {
+    private class Session(val path: String, val osuMap: OsuBeatmap?) {
         @Volatile var paused = false
         @Volatile var durationUs = 0L
         // Accessed under lock; commands only target a live device.
@@ -52,7 +52,9 @@ object AudioPlayer {
     }
 
     fun play(path: String) {
-        val session = Session(path)
+        val map = MusicLibrary.musicList.firstOrNull { it.path == path }?.osuBeatmap
+            ?.takeIf { it.timing.isNotEmpty() }
+        val session = Session(path, map)
         synchronized(lock) {
             active = session
             isPlaying.value = false
@@ -165,7 +167,7 @@ object AudioPlayer {
                             if (analysis != null) publish(session) {
                                 spectrum.value = analysis.spectrum
                                 audioRms.value = analysis.rms
-                                beatStrength.value = analysis.beatStrength
+                                if (session.osuMap == null) beatStrength.value = analysis.beatStrength
                             }
 
                             size = buffer.remaining() / 2 * 4
@@ -188,6 +190,15 @@ object AudioPlayer {
                             offset += written
                             if (offset == size) publish(session) {
                                 updatePosition(session, timestamp)
+                                // Estimate audible time by subtracting queued PCM duration.
+                                session.osuMap?.let { map ->
+                                    val queuedBytes = (line.bufferSize - line.available()).coerceAtLeast(0)
+                                    val queuedMs = queuedBytes * 1000.0 / (44100 * 4)
+                                    // FFmpeg timestamp is the start of the decoded PCM frame.
+                                    val frameMs = size * 1000.0 / (44100 * 4)
+                                    val audibleMs = (timestamp / 1000.0 + frameMs - queuedMs).coerceAtLeast(0.0)
+                                    beatStrength.value = map.pulseAt(audibleMs)
+                                }
                             }
                         } else {
                             Thread.sleep(5)

@@ -58,6 +58,9 @@ import org.example.deskplayer.PlayerState.currentPlayMode
 import org.example.deskplayer.PlayerState.currentProgress
 import org.example.deskplayer.PlayerState.modeIndex
 import kotlin.random.Random
+import kotlinx.coroutines.launch
+import javax.swing.JFileChooser
+import javax.swing.JOptionPane
 import androidx.compose.runtime.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.ButtonDefaults
@@ -89,6 +92,8 @@ fun main() = application {
         title = "Deskplayer",
         minSize = DpSize(200.dp, 200.dp),
     ) {
+        val syncState = remember { OsuSyncUiState() }
+        val syncScope = rememberCoroutineScope()
         Box(modifier = Modifier.fillMaxSize()) {
             PlayerVisual()
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().fillMaxHeight().align(Alignment.BottomCenter)) {
@@ -98,7 +103,7 @@ fun main() = application {
                 Column(){
                     if (showList) {
                         Box(Modifier.fillMaxWidth().height(50.dp).align(Alignment.Start).background(Color.White)) {
-                            CtList()
+                            CtList(syncState, syncScope)
                         }
                     }
                     Box(Modifier.fillMaxWidth().fillMaxHeight().weight(1f),contentAlignment = Alignment.BottomCenter) {
@@ -133,8 +138,17 @@ private fun PlayerVisual() {
     )
 }
 
+class OsuSyncUiState {
+    val syncing = mutableStateOf(false)
+    val status = mutableStateOf("")
+    val lastRoot = mutableStateOf(OsuLazerSync.defaultRoot)
+}
+
 @Composable
-fun CtList() {
+fun CtList(syncState: OsuSyncUiState, scope: kotlinx.coroutines.CoroutineScope) {
+    var syncing by syncState.syncing
+    var status by syncState.status
+    var lastRoot by syncState.lastRoot
     Row(modifier = Modifier.fillMaxWidth().height(50.dp).background(Color(0xFF20204B))) {
 
         Button(onClick = {
@@ -144,9 +158,44 @@ fun CtList() {
         }
         Button(onClick = {
             MusicLibrary.loadMusic()
-        },modifier = Modifier.height(50.dp),colors = buttonColors(Color(0xFF00BCFF))){
+        }, enabled = !syncing, modifier = Modifier.height(50.dp),colors = buttonColors(Color(0xFF00BCFF))){
             Text("Reload")
         }
+        Button(onClick = {
+            val chooser = JFileChooser(lastRoot).apply {
+                dialogTitle = "选择 osu!lazer 数据目录（请先关闭 lazer）"
+                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                selectedFile = lastRoot
+            }
+            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                lastRoot = chooser.selectedFile
+                if (JOptionPane.showConfirmDialog(null,
+                        "请确认 osu!lazer 已关闭。歌曲将复制到 Music/OsuLazer。",
+                        "osu!lazer 同步", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
+                    val root = lastRoot
+                    syncing = true
+                    status = "正在读取谱面并同步..."
+                    scope.launch {
+                        try {
+                            val report = withContext(Dispatchers.IO) { OsuLazerSync.sync(root) }
+                            MusicLibrary.loadMusic()
+                            status = report.toString()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            status = "同步失败：" + (e.message ?: e.javaClass.simpleName)
+                        } catch (e: LinkageError) {
+                            status = "Realm JNI 加载失败：" + (e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            syncing = false
+                        }
+                    }
+                }
+            }
+        }, enabled = !syncing, modifier = Modifier.height(50.dp), colors = buttonColors(Color(0xFF00BCFF))) {
+            Text(if (syncing) "Sync..." else "osu! Sync")
+        }
+        Text(status, color = Color.White, modifier = Modifier.weight(1f).padding(4.dp), maxLines = 2)
     }
 }
 
