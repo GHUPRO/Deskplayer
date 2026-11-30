@@ -36,6 +36,18 @@ object AudioPlayer {
     val spectrum = mutableStateOf(FloatArray(200))
     val audioRms = mutableStateOf(0f)
     val beatStrength = mutableStateOf(0f)
+    val logoSoundEnabled = mutableStateOf(false)
+    val hasOsuTiming = mutableStateOf(false)
+    val logoFlash = mutableStateOf(0f)
+    @Volatile private var logoSoundOn = false
+
+    fun toggleLogoSound() {
+        synchronized(lock) {
+            logoSoundOn = !logoSoundOn
+            logoSoundEnabled.value = logoSoundOn
+            logoFlash.value = 0f
+        }
+    }
 
     private val outputFormat = AudioFormat(44100f, 16, 2, true, false)
 
@@ -43,6 +55,7 @@ object AudioPlayer {
         spectrum.value = FloatArray(200)
         audioRms.value = 0f
         beatStrength.value = 0f
+        logoFlash.value = 0f
     }
 
     private inline fun publish(session: Session, action: () -> Unit) {
@@ -59,6 +72,7 @@ object AudioPlayer {
             active = session
             isPlaying.value = false
             currentPath.value = path
+            hasOsuTiming.value = map != null
             currentPosition.value = 0L
             duration.value = 0L
             progress.value = 0f
@@ -72,6 +86,7 @@ object AudioPlayer {
         var completed = false
         try {
             AudioAnalyzer.reset()
+            val logoMixer = session.osuMap?.let { OsuLogoSampleMixer(it) }
             val file = File(session.path)
             require(file.isFile) { "Music file not found: ${session.path}" }
 
@@ -112,6 +127,7 @@ object AudioPlayer {
                             eofWaitStarted = 0L
                             decoder.setTimestamp(requested)
                             AudioAnalyzer.reset()
+                            logoMixer?.reset()
                             offset = 0
                             size = 0
                             eof = false
@@ -180,6 +196,7 @@ object AudioPlayer {
                                 pcm[i++] = (value shr 8).toByte()
                             }
                             timestamp = decoder.timestamp
+                            logoMixer?.mix(pcm, size, timestamp / 1000.0, logoSoundOn)
                         }
 
                         // Only write the available, frame-aligned portion so pause/seek/stop
@@ -198,6 +215,7 @@ object AudioPlayer {
                                     val frameMs = size * 1000.0 / (44100 * 4)
                                     val audibleMs = (timestamp / 1000.0 + frameMs - queuedMs).coerceAtLeast(0.0)
                                     beatStrength.value = map.pulseAt(audibleMs)
+                                    logoFlash.value = if (logoSoundOn) map.menuFlashAt(audibleMs) else 0f
                                 }
                             }
                         } else {
@@ -272,6 +290,7 @@ object AudioPlayer {
     fun stop() {
         synchronized(lock) {
             active = null
+            hasOsuTiming.value = false
             isPlaying.value = false
             resetVisual()
         }

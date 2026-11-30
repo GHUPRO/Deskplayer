@@ -148,7 +148,8 @@ fun main() = application {
 private class VisualFrame(
     val amplitudes: FloatArray = FloatArray(200),
     val rms: Float = 0f,
-    val beat: Float = 0f
+    val beat: Float = 0f,
+    val flash: Float = 0f
 )
 
 private class VisualFrameCache {
@@ -164,7 +165,8 @@ private fun PlayerVisual(listState: LazyListState) {
         val latest = VisualFrame(
             AudioPlayer.spectrum.value,
             AudioPlayer.audioRms.value,
-            AudioPlayer.beatStrength.value
+            AudioPlayer.beatStrength.value,
+            AudioPlayer.logoFlash.value
         )
         SideEffect { cache.frame = latest }
         latest
@@ -176,7 +178,10 @@ private fun PlayerVisual(listState: LazyListState) {
         rms = frame.rms,
         beatStrength = frame.beat,
         isPlaying = playing,
-        renderActive = renderActive
+        renderActive = renderActive,
+        soundEnabled = AudioPlayer.logoSoundEnabled.value,
+        flashStrength = if (playing && AudioPlayer.hasOsuTiming.value) frame.flash else 0f,
+        onToggleSound = AudioPlayer::toggleLogoSound
     )
 }
 

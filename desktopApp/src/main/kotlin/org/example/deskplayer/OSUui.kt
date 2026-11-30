@@ -3,6 +3,8 @@ package org.example.deskplayer
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.Text
@@ -49,7 +51,10 @@ fun OsuMenuVisual(
     rms: Float,
     beatStrength: Float,
     isPlaying: Boolean = true,
-    renderActive: Boolean = true
+    renderActive: Boolean = true,
+    soundEnabled: Boolean = false,
+    flashStrength: Float = 0f,
+    onToggleSound: () -> Unit = {}
 ) {
     // A single animation clock, retained across pause/resume.
     val elapsed = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
@@ -97,6 +102,9 @@ fun OsuMenuVisual(
         LogoLayer(
             beatStrength = beatPulse,
             rms = if (isPlaying) rms else 0f,
+            soundEnabled = soundEnabled,
+            flashStrength = if (isPlaying && soundEnabled) flashStrength else 0f,
+            onToggleSound = onToggleSound,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -296,9 +304,24 @@ private fun SpectrumLayer(
 private fun LogoLayer(
     beatStrength: Float,
     rms: Float,
+    soundEnabled: Boolean,
+    flashStrength: Float,
+    onToggleSound: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
+    val latestBeat = rememberUpdatedState(beatStrength)
+    val latestRms = rememberUpdatedState(rms)
+    val latestToggle = rememberUpdatedState(onToggleSound)
+    Canvas(modifier = modifier.pointerInput(Unit) {
+        detectTapGestures { position ->
+            val radius = minOf(size.width, size.height) * 0.155f *
+                (1f + latestBeat.value.coerceIn(0f, 1f) * LOGO_BEAT_SCALE) *
+                (1f + latestRms.value.coerceIn(0f, 1f) * 0.025f)
+            val dx = position.x - size.width / 2f
+            val dy = position.y - size.height / 2f
+            if (dx * dx + dy * dy <= radius * radius) latestToggle.value()
+        }
+    }) {
         val center = Offset(size.width / 2f, size.height / 2f)
         val minSide = size.minDimension
 
@@ -353,10 +376,22 @@ private fun LogoLayer(
             center = center
         )
 
+        // White flash follows the audible beat grid, independent of radius tween.
+        val flash = flashStrength.coerceIn(0f, 1f)
+        if (soundEnabled && flash > 0.005f) {
+            drawCircle(Color.White.copy(alpha = 0.78f * flash), radius, center)
+            drawCircle(
+                color = Color.White.copy(alpha = 0.48f * flash),
+                radius = radius * 1.07f,
+                center = center,
+                style = Stroke(width = 4f.dp.toPx() * flash)
+            )
+        }
+
         // 外边框
         drawCircle(
             color = Color.White.copy(
-                alpha = 0.75f + beat * 0.25f
+                alpha = if (soundEnabled) 1f else 0.75f + beat * 0.25f
             ),
             radius = radius,
             center = center,

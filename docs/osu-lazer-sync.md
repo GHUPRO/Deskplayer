@@ -19,3 +19,20 @@
 Realm Kotlin JVM 的 realm_open 自动注册初始化回调，与 IMMUTABLE 模式冲突。因此使用 AUTOMATIC 模式打开独立临时副本，不设置 schema、不调用写事务，原始 client.realm 不受影响。
 
 列表优化：稳定 path key、固定高度轻量行、独立进度条更新、异步扫描曲库；列表滚动期间冻结背景/频谱动画，结束后从最后一帧恢复。圆球与射线起点共用 LOGO_BEAT_SCALE = 0.25f，原 0.8f；射线自身长度参数保持不变。
+
+
+## 圆球节拍音效
+
+点击中央圆球内部切换音效（默认关闭、应用运行期间有效）。普通拍及小节重拍不同音色，普通拍随机 ±5% 播放速率；开启时圆球按同一谱面节拍白闪。仅有有效 osu! TimingPoints 的曲目触发，普通歌曲保留原 FFT 动画。滚动时仍冻结可视化，不中断音频。音效在现有播放工作线程内混入音乐 PCM，暂停/拖动/切歌遵循 Session 生命周期，已提交声卡的短缓冲无法立即撤回。
+
+原版资源为 ppy/osu-resources 的 CC BY-NC 4.0 音效，非商业用途可执行：
+
+    gradlew.bat :desktopApp:fetchOsuLogoSamples :desktopApp:run
+
+下载固定版本原始 WAV 并校验 Git blob SHA-1，保存到用户 .deskplayer/beat-samples，不打包进 EXE、不在播放时联网。未下载或无法解码时使用独立合成的备用节拍音。下载后重新启动应用。原始音效不得用于商业发行，除非另获授权。
+
+参考：
+- https://github.com/ppy/osu/blob/master/osu.Game/Screens/Menu/OsuLogo.cs
+- https://github.com/ppy/osu/blob/master/osu.Game/Graphics/Containers/BeatSyncedContainer.cs
+- https://github.com/ppy/osu-resources/tree/81408e476c3a2e5a0767bfa778e684f0553af169
+- https://github.com/ppy/osu-resources/blob/81408e476c3a2e5a0767bfa778e684f0553af169/LICENCE.md

@@ -38,4 +38,16 @@ class OsuBeatmapTest {
             file.delete()
         }
     }
+
+    @Test
+    fun menuBeatMeterAndTempoChanges() {
+        val map = OsuBeatmap("title", "artist", "song.mp3", null,
+            listOf(OsuTimingPoint(1000.0, 500.0, 3), OsuTimingPoint(2500.0, 400.0, 4, true)))
+        assertEquals(OsuMenuBeat(1000.0, true), map.nextMenuBeat(900.0))
+        assertEquals(OsuMenuBeat(1500.0, false), map.nextMenuBeat(1001.0))
+        assertEquals(OsuMenuBeat(2000.0, false), map.nextMenuBeat(1501.0))
+        assertEquals(OsuMenuBeat(2900.0, true), map.nextMenuBeat(2001.0))
+        assertEquals(0f, map.menuFlashAt(2500.0))
+        assertEquals(1f, map.menuFlashAt(2900.0))
+    }
 }
