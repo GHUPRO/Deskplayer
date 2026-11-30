@@ -10,7 +10,8 @@ import javax.imageio.ImageIO
 
 data class MusicFile(
     val name: String,
-    val path: String
+    val path: String,
+    val osuBeatmap: OsuBeatmap? = null
 )
 
 object MusicLibrary {
@@ -22,7 +23,7 @@ object MusicLibrary {
     )
 
     private val extensions = setOf(
-        "mp3", "wav", "flac", "ogg", "m4a", "aac"
+        "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus"
     )
 
     val musicList = mutableStateListOf<MusicFile>()
@@ -38,20 +39,28 @@ object MusicLibrary {
             .filter { it.isFile }
             .filter { it.extension.lowercase() in extensions }
 
-        musicList.clear()
-
-        files.forEach { file ->
-            musicList.add(
-                MusicFile(
-                    name = file.nameWithoutExtension,
-                    path = file.absolutePath
-                )
-            )
+        val previousPath = musicList.getOrNull(PlayerState.currentMusicIndex)?.path
+        val updated = files.map { file ->
+            val map = if (OsuLazerSync.isExportedAudio(file)) {
+                runCatching { OsuBeatmap.read(File(file.parentFile, "beatmap.osu")) }.getOrNull()
+            } else null
+            val name = map?.let { listOf(it.artist, it.title).filter(String::isNotBlank).joinToString(" - ") }
+            MusicFile(name?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension, file.absolutePath, map)
+        }.toList().sortedBy { it.path.lowercase() }
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            musicList.clear()
+            musicList.addAll(updated)
+            val index = updated.indexOfFirst { it.path == previousPath }
+            PlayerState.currentMusicIndex = index.coerceAtLeast(0)
+            if (index < 0 && !AudioPlayer.isPlaying.value) {
+                PlayerState.currentMusicName = updated.firstOrNull()?.name.orEmpty()
+            }
         }
     }
 
     fun loadAlbumCover(path: String): ByteArray? {
         return try {
+            OsuLazerSync.coverFor(File(path))?.let { return it.readBytes() }
             val audioFile = AudioFileIO.read(File(path))
             val artwork = audioFile.tag?.firstArtwork
 

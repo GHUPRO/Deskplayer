@@ -8,6 +8,8 @@ plugins {
 
 dependencies {
     implementation("net.jthink:jaudiotagger:3.0.1")
+    implementation("io.realm.kotlin:cinterop-jvm:3.0.0")
+    testImplementation(libs.kotlin.testJunit)
     //implementation("com.tianscar.javasound:javasound-mp3:1.9.8")
 
     // FLAC 解码

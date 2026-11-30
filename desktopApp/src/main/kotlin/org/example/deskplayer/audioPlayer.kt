@@ -67,6 +67,8 @@ object AudioPlayer {
         stop()
 
         val thisPlayId = playId
+        val osuMap = MusicLibrary.musicList.firstOrNull { it.path == path }?.osuBeatmap
+            ?.takeIf { it.timing.isNotEmpty() }
 
         thread(name = "AudioPlayback") {
 
@@ -167,7 +169,7 @@ object AudioPlayer {
                     if (analysis != null) {
                         spectrum.value = analysis.spectrum
                         audioRms.value = analysis.rms
-                        beatStrength.value = analysis.beatStrength
+                        if (osuMap == null) beatStrength.value = analysis.beatStrength
                     }
 
                     val sampleCount = shortBuffer.remaining()
@@ -199,6 +201,10 @@ object AudioPlayer {
 
                     // 7. 更新播放进度
                     val position = currentGrabber.timestamp
+                    // Decoder timestamps are in microseconds; .osu timing is in milliseconds.
+                    if (osuMap != null && thisPlayId == playId) {
+                        beatStrength.value = osuMap.pulseAt(position / 1000.0)
+                    }
 
                     currentPosition.value =
                         position / 1_000_000L
