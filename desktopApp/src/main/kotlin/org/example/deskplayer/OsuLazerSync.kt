@@ -52,7 +52,11 @@ object OsuLazerSync {
         val api = RealmInterop
         return api.realm_config_new().use { config ->
             api.realm_config_set_path(config, file.absolutePath)
-            api.realm_config_set_schema_mode(config, SchemaMode.RLM_SCHEMA_MODE_IMMUTABLE)
+            // Realm Kotlin JVM's realm_open always installs a data-initialization
+            // callback, which Core rejects in immutable/read-only modes.
+            // Use automatic mode WITHOUT an explicit schema on our private snapshot.
+            // No write transaction or schema migration is requested by this reader.
+            api.realm_config_set_schema_mode(config, SchemaMode.RLM_SCHEMA_MODE_AUTOMATIC)
             api.realm_create_scheduler().use { scheduler ->
                 val (realm, _) = api.realm_open(config, scheduler)
                 realm.use {

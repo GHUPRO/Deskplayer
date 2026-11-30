@@ -15,3 +15,5 @@
 本地测试：gradlew.bat :desktopApp:test；gradlew.bat :desktopApp:run。
 
 本分支已整合 perf/playback-render-optimization 的单线程 Session 播放、FFT 优化、暂停渲染及播放路径定位。同步仍需 Windows 实机验证。
+
+Realm Kotlin JVM 的 realm_open 自动注册初始化回调，与 IMMUTABLE 模式冲突。因此使用 AUTOMATIC 模式打开独立临时副本，不设置 schema、不调用写事务，原始 client.realm 不受影响。
