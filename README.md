@@ -1,30 +1,239 @@
-This is a Kotlin Multiplatform project targeting Desktop (JVM).
+# DeskPlayer
 
-* [/shared](./shared/src) is for code that will be shared across your Compose Multiplatform applications.
-  It contains several subfolders:
-    - [commonMain](./shared/src/commonMain/kotlin) is for code that’s common for all targets.
-    - Other folders are for Kotlin code that will be compiled for only the platform indicated in the folder name.
-      For example, if you want to use Apple’s CoreCrypto for the iOS part of your Kotlin app,
-      the [iosMain](./shared/src/iosMain/kotlin) folder would be the right place for such calls.
-      Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./shared/src/jvmMain/kotlin)
-      folder is the appropriate location.
+![License](https://img.shields.io/badge/Source%20Code-MIT-green)
+![Kotlin](https://img.shields.io/badge/Kotlin-JVM-7F52FF)
+![Compose](https://img.shields.io/badge/UI-Compose%20Multiplatform-blue)
+![Windows](https://img.shields.io/badge/Windows-Target-0078D4)
+![Android](https://img.shields.io/badge/Android-Planned-3DDC84)
+![AI](https://img.shields.io/badge/AI-GPT%20Assisted-10A37F)
 
-### Running the apps
+## 项目介绍
 
-Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and
-options:
+DeskPlayer 是一个基于 Kotlin 和 Compose Multiplatform 开发的音乐播放器。
 
-- Desktop app:
-    - Hot reload: `./gradlew :desktopApp:hotRun --auto`
-    - Standard run: `./gradlew :desktopApp:run`
+项目以本地音乐播放为基础，结合实时音频分析、环形频谱可视化和动态背景渲染，参考 osu!lazer 主菜单的视觉设计，探索音乐播放与动态视觉表现相结合的实现方式。
 
-### Running tests
+目前主要面向 Windows 桌面平台，未来计划拓展至 Android 平台。
 
-Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
+本项目同时作为 Kotlin 跨平台开发、实时音频处理、界面性能优化及 AI 辅助软件开发的实践项目。
 
-- Desktop tests: `./gradlew :shared:jvmTest`
+## 主要功能
 
----
+- 本地音乐播放及曲库管理
+- 播放控制、进度调整及歌曲切换
+- 顺序播放、单曲循环及随机播放
+- 音乐元数据及专辑封面读取
+- 基于 FFT 的实时音频分析
+- 多层环形频谱及动态背景
+- 音乐节奏驱动的中央圆球动画
+- osu!lazer 本地曲库导入
+- 基于 osu! 谱面节拍的动画及音效同步
 
-Learn more
-about [Kotlin Multiplatform](https://www.jetbrains.com.cn/en-us/help/kotlin-multiplatform-dev/get-started.html)…
+部分功能仅在对应扩展分支中提供。
+
+## 分支介绍
+
+### main
+
+**基础版本 | 人工开发为主，AI 部分参与**
+
+[查看分支](https://github.com/GHUPRO/Deskplayer/tree/main)
+
+项目最初的实现，包含基础音乐播放、曲库管理、实时 FFT 音频分析及类 osu! 风格的可视化界面。
+
+该分支保留项目原始架构及设计思路，作为后续优化与功能扩展的基础。
+
+### perf/playback-render-optimization
+
+**性能优化版本 | 基于 main，由 GPT 生成优化实现**
+
+[查看分支](https://github.com/GHUPRO/Deskplayer/tree/perf/playback-render-optimization)
+
+在基础版本上对音频播放、频谱分析及界面渲染进行重构和优化。
+
+- 统一音频播放 Session 管理
+- 优化播放线程及资源释放
+- 优化 FFT 算法及缓冲区复用
+- 减少不必要的内存分配和界面更新
+- 优化暂停状态下的动画刷新
+- 改进频谱射线的动态范围及视觉表现
+- 修复部分播放控制问题
+
+### feature/osu-lazer-sync
+
+**osu! 扩展版本 | 基于 main，继承性能优化分支，由 GPT 生成功能扩展实现**
+
+[查看分支](https://github.com/GHUPRO/Deskplayer/tree/feature/osu-lazer-sync)
+
+在性能优化版本的基础上，进一步实现 osu!lazer 本地曲库同步及谱面节拍交互。
+
+- 读取 osu!lazer 本地 Realm 数据库
+- 导入原始音乐、背景及谱面信息
+- 基于音频哈希进行曲目去重
+- 基于 TimingPoints 实现谱面节拍同步
+- 使用 osu! 原版菜单节拍音效
+- 点击中央圆球切换节拍音效
+- 节拍触发时产生白色闪光
+- 独立节拍音效音量控制
+- 大规模音乐列表加载及渲染优化
+
+该分支目前属于实验性功能分支。
+
+## 技术栈
+
+| 技术 | 用途 |
+|---|---|
+| Kotlin/JVM | 核心程序逻辑 |
+| Kotlin Multiplatform | 跨平台开发基础 |
+| Compose Multiplatform | 界面及动画渲染 |
+| JavaCV / FFmpeg | 音频解码 |
+| Java Sound | PCM 音频输出 |
+| Jaudiotagger | 音乐元数据读取 |
+| FFT | 实时音频分析 |
+| Realm Kotlin | osu!lazer 数据库读取（扩展分支） |
+| Kotlin Coroutines | 异步任务处理 |
+| Gradle | 项目构建及打包 |
+
+## 构建与运行
+
+克隆仓库并进入项目目录：
+
+```powershell
+git clone https://github.com/GHUPRO/Deskplayer.git
+cd Deskplayer
+```
+
+根据需要切换分支，例如体验 osu! 扩展功能：
+
+```powershell
+git checkout feature/osu-lazer-sync
+```
+
+运行桌面应用：
+
+```powershell
+.\gradlew.bat :desktopApp:run
+```
+
+构建 Windows EXE 安装包：
+
+```powershell
+.\gradlew.bat :desktopApp:packageExe
+```
+
+安装包输出目录：`desktopApp/build/compose/binaries/`
+
+## osu!lazer 曲库同步
+
+该功能仅在 feature/osu-lazer-sync 分支提供。
+
+关闭 osu!lazer 后，启动 DeskPlayer，点击顶部 osu! Sync 按钮，选择包含 `client.realm` 和 `files/` 的数据目录。
+
+Windows 默认数据目录：`%APPDATA%/osu`
+
+默认导出目录：`%USERPROFILE%/Music/OsuLazer/`
+
+程序通过临时数据库副本读取曲库信息，不修改 osu!lazer 原始数据库及资源文件。
+
+对于具有有效谱面节拍信息的曲目，程序使用 TimingPoints 驱动节拍动画及可选音效；普通音乐则使用音频信号分析生成动态效果。
+
+谱面节拍同步不等同于实际鼓点识别。同步兼容性及播放延迟仍需实际测试。
+
+详细说明：[osu!lazer Sync](https://github.com/GHUPRO/Deskplayer/blob/feature/osu-lazer-sync/docs/osu-lazer-sync.md)
+
+## 未来开发计划
+
+### Desktop
+
+- [ ] 进一步优化 JVM 运行开销
+- [ ] 提升实时可视化渲染效率
+- [ ] 改进音频节拍检测算法
+- [ ] 提高音频、动画及节拍同步精度
+- [ ] 完善曲库管理及 osu!lazer 数据兼容性
+- [ ] 完善软件测试与性能评估
+
+### Android
+
+- [ ] 建立 Android 应用模块
+- [ ] 构建跨平台共享的业务逻辑
+- [ ] 适配 Android 音频播放方案
+- [ ] 移植实时音频分析及频谱可视化
+- [ ] 移植圆球及环形频谱动画
+- [ ] 支持后台播放及系统媒体控制
+- [ ] 优化移动端性能及功耗
+
+Android 版本目前属于未来开发目标，尚未正式实现。
+
+## AI 参与声明
+
+本项目在开发过程中使用了 OpenAI GPT 系列模型。
+
+main 分支主要由开发者自主设计及编写，AI 部分参与代码实现、技术方案讨论及问题排查。
+
+perf/playback-render-optimization 和 feature/osu-lazer-sync 分支均以 main 为基础，由 GPT 根据开发者提出的需求生成相应的优化及扩展代码，开发者参与需求指导、资源提供及测试反馈。
+
+AI 生成的实现仍需经过实际测试与验证。
+
+## 资源来源与致谢
+
+### osu!lazer
+
+本项目的环形频谱、中央圆球及部分节拍交互设计受到 osu!lazer 主菜单的启发。
+
+参考：
+
+- [ppy/osu](https://github.com/ppy/osu)
+- [OsuLogo.cs](https://github.com/ppy/osu/blob/master/osu.Game/Screens/Menu/OsuLogo.cs)
+- [BeatSyncedContainer.cs](https://github.com/ppy/osu/blob/master/osu.Game/Graphics/Containers/BeatSyncedContainer.cs)
+- [osu!lazer MIT License](https://github.com/ppy/osu/blob/master/LICENCE)
+
+### osu! 原版音效
+
+osu! 扩展分支使用以下原版音效资源：
+
+| 文件 | 用途 |
+|---|---|
+| osu-logo-heartbeat.wav | 普通节拍音效 |
+| osu-logo-downbeat.wav | 小节重拍音效 |
+
+Copyright © ppy and respective contributors.
+
+资源来源：[ppy/osu-resources](https://github.com/ppy/osu-resources/tree/81408e476c3a2e5a0767bfa778e684f0553af169)
+
+资源许可：[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
+
+[原始许可证文件](https://github.com/ppy/osu-resources/blob/81408e476c3a2e5a0767bfa778e684f0553af169/LICENCE.md)
+
+原始 WAV 文件未经过修改，播放过程中可能动态调整音量及播放速率。
+
+相关资源仅限符合其许可证要求的使用方式，商业使用需另行获得授权。
+
+### 第三方项目
+
+- [Kotlin](https://github.com/JetBrains/kotlin)
+- [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)
+- [Kotlin Coroutines](https://github.com/Kotlin/kotlinx.coroutines)
+- [JavaCV](https://github.com/bytedeco/javacv)
+- [FFmpeg](https://ffmpeg.org/)
+- [Jaudiotagger](https://www.jthink.net/jaudiotagger/)
+- [Realm Kotlin](https://github.com/realm/realm-kotlin)
+
+感谢以上项目及其贡献者。
+
+## License
+
+Copyright © 2026 GHUPRO.
+
+除另有声明外，DeskPlayer 自身源代码采用 [MIT License](./LICENSE) 授权。
+
+osu! 原版节拍音效采用 CC BY-NC 4.0 许可协议，不属于 MIT 授权范围。
+
+第三方依赖及资源遵循其各自的许可协议，详情参见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+
+## Disclaimer
+
+DeskPlayer 是一个独立开发的音乐播放器项目，与 osu!、ppy 及其官方团队不存在官方关联。
+
+本项目不提供 osu! 曲库在线下载服务，不分发用户导入的音乐及谱面资源。
+
+相关第三方音乐、图片、谱面、音效及商标的权利归各自权利人所有。
