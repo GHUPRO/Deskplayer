@@ -239,7 +239,7 @@ private fun SpectrumLayer(
         val c = cos(rotation)
         val s = sin(rotation)
         // Leave a visible gap between bars even in a small window.
-        val width = minOf(1.5f.dp.toPx(), radius * (2f * PI.toFloat() / RAY_COUNT) * 0.55f)
+        val width = minOf(2f.dp.toPx(), radius * (2f * PI.toFloat() / RAY_COUNT) * 0.55f)
 
         for (i in 0 until RAY_COUNT) {
             val level = (spectrum[i] - floor).coerceAtLeast(0f)
@@ -262,7 +262,7 @@ private fun SpectrumLayer(
                 val dy = dir.x * s + dir.y * c
                 val endRadius = radius + length
                 val level = levels[i]
-                val alpha = 0.06f + 0.14f * (level / (level + 0.15f))
+                val alpha = 0.6f + 0.14f * (level / (level + 0.15f))
                 drawLine(
                     color = Color.White.copy(alpha = alpha),
                     start = Offset(center.x + dx * radius, center.y + dy * radius),
