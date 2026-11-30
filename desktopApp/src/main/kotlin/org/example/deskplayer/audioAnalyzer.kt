@@ -23,7 +23,27 @@ object AudioAnalyzer {
     private val samples = FloatArray(FFT_SIZE)
     private var sampleIndex = 0
 
+    // Scratch buffers are owned by the synchronized analyzer.
+    private val real = DoubleArray(FFT_SIZE)
+    private val imag = DoubleArray(FFT_SIZE)
+    private val hann = DoubleArray(FFT_SIZE) { i ->
+        0.5 - 0.5 * cos(2.0 * PI * i / (FFT_SIZE - 1))
+    }
+    private val bandStarts = IntArray(OUTPUT_BANDS) { band ->
+        (1.0 + (FFT_SIZE / 2 - 1) * Math.pow(band.toDouble() / OUTPUT_BANDS, 1.35))
+            .toInt().coerceIn(1, FFT_SIZE / 2 - 1)
+    }
+    private val bandEnds = IntArray(OUTPUT_BANDS) { band ->
+        (1.0 + (FFT_SIZE / 2 - 1) * Math.pow((band + 1).toDouble() / OUTPUT_BANDS, 1.35))
+            .toInt().coerceIn(bandStarts[band] + 1, FFT_SIZE / 2)
+    }
+    private val twiddleReal = DoubleArray(FFT_SIZE / 2) { cos(-2.0 * PI * it / FFT_SIZE) }
+    private val twiddleImag = DoubleArray(FFT_SIZE / 2) { kotlin.math.sin(-2.0 * PI * it / FFT_SIZE) }
+    private val bitReverse = IntArray(FFT_SIZE) {
+        Integer.reverse(it) ushr (32 - Integer.numberOfTrailingZeros(FFT_SIZE))
+    }
     private val previousSpectrum = FloatArray(OUTPUT_BANDS)
+    private val amplitudeScale = 2.0 / hann.sum()
 
     @Volatile
     var latestFrame = AudioAnalysisFrame(
@@ -73,8 +93,7 @@ object AudioAnalyzer {
 
     private fun analyzeWindow(): AudioAnalysisFrame {
 
-        val real = DoubleArray(FFT_SIZE)
-        val imag = DoubleArray(FFT_SIZE)
+        imag.fill(0.0)
 
         var energy = 0.0
 
@@ -85,10 +104,7 @@ object AudioAnalyzer {
 
             energy += value * value
 
-            val window =
-                0.5 - 0.5 * cos(2.0 * PI * i / (FFT_SIZE - 1))
-
-            real[i] = value * window
+            real[i] = value * hann[i]
         }
 
         fft(real, imag)
@@ -97,24 +113,11 @@ object AudioAnalyzer {
 
         val spectrum = FloatArray(OUTPUT_BANDS)
 
-        // 频率范围映射为 200 个对数频段
-        val maxBin = FFT_SIZE / 2
-
+        // Mildly nonlinear bands, with an amplitude calibration independent of window size.
+        var flux = 0f
         for (band in 0 until OUTPUT_BANDS) {
-
-            val start = (
-                    1.0 * Math.pow(
-                        maxBin.toDouble(),
-                        band.toDouble() / OUTPUT_BANDS
-                    )
-                    ).toInt().coerceIn(1, maxBin - 1)
-
-            val end = (
-                    1.0 * Math.pow(
-                        maxBin.toDouble(),
-                        (band + 1).toDouble() / OUTPUT_BANDS
-                    )
-                    ).toInt().coerceIn(start + 1, maxBin)
+            val start = bandStarts[band]
+            val end = bandEnds[band]
 
             var sum = 0.0
 
@@ -129,25 +132,15 @@ object AudioAnalyzer {
 
             val average = sum / (end - start)
 
-            // 压缩动态范围，避免少数频段过强
-            spectrum[band] =
-                (ln(1.0 + average * 0.08) / ln(2.0))
-                    .toFloat()
-                    .coerceIn(0f, 1f)
-        }
+            // A continuous soft transfer, NOT hard clipping to 1.0.
+            // Keep absolute spectral dynamics across tracks.
+            spectrum[band] = kotlin.math.ln1p(8.0 * average * amplitudeScale).toFloat()
 
-        // 计算频谱正向变化量，作为节拍候选强度
-        var flux = 0f
-
-        for (i in spectrum.indices) {
-            flux += maxOf(
-                0f,
-                spectrum[i] - previousSpectrum[i]
-            )
-        }
-
-        for (i in spectrum.indices) {
-            previousSpectrum[i] = spectrum[i]
+            // A separate bounded envelope for the centre ball.
+            val beatAmplitude = (ln(1.0 + average * 0.08) / ln(2.0))
+                .toFloat().coerceIn(0f, 1f)
+            flux += maxOf(0f, beatAmplitude - previousSpectrum[band])
+            previousSpectrum[band] = beatAmplitude
         }
 
         return AudioAnalysisFrame(
@@ -165,18 +158,8 @@ object AudioAnalyzer {
 
         val n = real.size
 
-        var j = 0
-
         for (i in 1 until n) {
-
-            var bit = n shr 1
-
-            while ((j and bit) != 0) {
-                j = j xor bit
-                bit = bit shr 1
-            }
-
-            j = j xor bit
+            val j = bitReverse[i]
 
             if (i < j) {
                 val tempReal = real[i]
@@ -193,19 +176,15 @@ object AudioAnalyzer {
 
         while (length <= n) {
 
-            val angle = -2.0 * PI / length
-
-            val wLengthReal = cos(angle)
-            val wLengthImag = kotlin.math.sin(angle)
+            val stride = n / length
 
             var i = 0
 
             while (i < n) {
 
-                var wReal = 1.0
-                var wImag = 0.0
-
                 for (k in 0 until length / 2) {
+                    val wReal = twiddleReal[k * stride]
+                    val wImag = twiddleImag[k * stride]
 
                     val even = i + k
                     val odd = even + length / 2
@@ -222,13 +201,6 @@ object AudioAnalyzer {
                     real[even] += oddReal
                     imag[even] += oddImag
 
-                    val nextWReal =
-                        wReal * wLengthReal - wImag * wLengthImag
-
-                    wImag =
-                        wReal * wLengthImag + wImag * wLengthReal
-
-                    wReal = nextWReal
                 }
 
                 i += length

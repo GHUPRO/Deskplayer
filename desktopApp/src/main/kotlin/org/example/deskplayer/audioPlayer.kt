@@ -6,328 +6,266 @@ import org.bytedeco.javacv.FFmpegFrameGrabber
 import org.example.deskplayer.PlayerState.currentPlayMode
 import java.io.File
 import java.nio.ShortBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
-import javax.sound.sampled.SourceDataLine
-import kotlin.concurrent.thread
-import java.util.concurrent.atomic.AtomicLong
+import javax.swing.SwingUtilities
 
 object AudioPlayer {
+    private class Session(val path: String) {
+        @Volatile var paused = false
+        @Volatile var durationUs = 0L
+        // Accessed under lock; commands only target a live device.
+        var ready = false
+        val seek = AtomicLong(-1L)
+    }
 
-    // 输出设备
-    private var audioLine: SourceDataLine? = null
+    private val lock = Any()
+    @Volatile private var active: Session? = null
+    // The decoder, audio line and analyzer have exactly one owner.
+    private val worker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "AudioPlayback").apply { isDaemon = true }
+    }
 
-    // FFmpeg 解码器
-    private var grabber: FFmpegFrameGrabber? = null
-
-    // 播放线程
-    private var playbackThread: Thread? = null
-
-    // 用于识别过期的播放任务
-    @Volatile
-    private var playId = 0
-
-    // 播放状态
     val isPlaying = mutableStateOf(false)
-
-    // 当前播放进度（秒）
     val currentPosition = mutableStateOf(0L)
-
-    // 音频总时长（秒）
     val duration = mutableStateOf(0L)
-
-    // 进度比例 0.0 ~ 1.0
     val progress = mutableStateOf(0f)
-
-    // 当前播放文件
     val currentPath = mutableStateOf("")
-
-    // 当前音频分析结果
     val spectrum = mutableStateOf(FloatArray(200))
     val audioRms = mutableStateOf(0f)
     val beatStrength = mutableStateOf(0f)
 
-    // 暂停状态
-    @Volatile
-    private var isPaused = false
+    private val outputFormat = AudioFormat(44100f, 16, 2, true, false)
 
-    // 统一输出格式
-    private val outputFormat = AudioFormat(
-        44100f,  // 采样率
-        16,      // 位深
-        2,       // 声道
-        true,    // 有符号 PCM
-        false    // 小端序
-    )
-
-
-    // 播放文件
-    fun play(path: String) {
-
-        stop()
-
-        val thisPlayId = playId
-
-        thread(name = "AudioPlayback") {
-
-            var currentGrabber: FFmpegFrameGrabber? = null
-            var currentLine: SourceDataLine? = null
-            var completed = false
-            AudioAnalyzer.reset()
-
-            spectrum.value = FloatArray(200)
-            audioRms.value = 0f
-            beatStrength.value = 0f
-
-            try {
-                val file = File(path)
-
-                if (!file.exists()) {
-                    println("音乐文件不存在：$path")
-                    return@thread
-                }
-
-                // 1. 创建 FFmpeg 解码器
-                currentGrabber = FFmpegFrameGrabber(file)
-
-                // 设置统一输出格式
-                currentGrabber.setSampleRate(44100)
-                currentGrabber.setAudioChannels(2)
-                currentGrabber.setSampleFormat(AV_SAMPLE_FMT_S16)
-
-                // 2. 启动解码器
-                currentGrabber.start()
-
-                if (thisPlayId != playId) return@thread
-
-                // 获取音频时长
-                duration.value =
-                    currentGrabber.lengthInTime / 1_000_000L
-                durationUs = currentGrabber.lengthInTime
-                currentPosition.value = 0L
-                progress.value = 0f
-                currentPath.value = path
-
-                // 3. 创建音频输出设备
-                currentLine = AudioSystem.getSourceDataLine(outputFormat)
-                currentLine.open(outputFormat)
-                currentLine.start()
-
-                grabber = currentGrabber
-                audioLine = currentLine
-
-                isPaused = false
-                isPlaying.value = true
-
-                // 4. 循环解码音频帧
-                while (thisPlayId == playId) {
-                    val requestedTime = seekRequest.getAndSet(-1L)
-
-                    if (requestedTime >= 0L) {
-                        // 清除声卡中尚未播放的旧音频
-                        currentLine.flush()
-
-                        // FFmpeg 解码器跳转到目标时间
-                        currentGrabber.setTimestamp(requestedTime)
-
-                        // 更新播放进度
-                        currentPosition.value = requestedTime / 1_000_000L
-                        progress.value = requestedTime.toFloat() / durationUs
-                    }
-                    // 暂停时等待
-                    while (isPaused && thisPlayId == playId) {
-                        Thread.sleep(50)
-                    }
-
-                    if (thisPlayId != playId) break
-
-                    val frame = currentGrabber.grabSamples()
-
-                    // 没有更多音频数据
-                    if (frame == null) {
-                        completed = true
-                        break
-                    }
-
-                    val samples = frame.samples ?: continue
-
-                    if (samples.isEmpty()) continue
-
-
-
-                    // 5. 获取 PCM 采样数据
-                    val shortBuffer = samples[0] as? ShortBuffer
-                        ?: throw IllegalStateException(
-                            "FFmpeg 输出的采样缓冲区不是 ShortBuffer"
-                        )
-
-                    // 音频分析：读取当前解码帧的 PCM
-                    val analysis = AudioAnalyzer.process(shortBuffer)
-
-                    if (analysis != null) {
-                        spectrum.value = analysis.spectrum
-                        audioRms.value = analysis.rms
-                        beatStrength.value = analysis.beatStrength
-                    }
-
-                    val sampleCount = shortBuffer.remaining()
-                    val pcmBytes = ByteArray(sampleCount * 2)
-
-                    // Short 转换为小端序 PCM 字节
-                    for (i in 0 until sampleCount) {
-                        val sample = shortBuffer.get().toInt()
-
-                        pcmBytes[i * 2] =
-                            (sample and 0xFF).toByte()
-
-                        pcmBytes[i * 2 + 1] =
-                            ((sample shr 8) and 0xFF).toByte()
-                    }
-
-                    // 6. 将 PCM 数据写入音频设备
-                    var offset = 0
-
-                    while (offset < pcmBytes.size &&
-                        thisPlayId == playId
-                    ) {
-                        offset += currentLine.write(
-                            pcmBytes,
-                            offset,
-                            pcmBytes.size - offset
-                        )
-                    }
-
-                    // 7. 更新播放进度
-                    val position = currentGrabber.timestamp
-
-                    currentPosition.value =
-                        position / 1_000_000L
-
-                    val total = currentGrabber.lengthInTime
-
-                    if (total > 0) {
-                        progress.value =
-                            (position.toFloat() / total)
-                                .coerceIn(0f, 1f)
-                    }
-                }
-
-            } catch (e: Exception) {
-
-                if (thisPlayId == playId) {
-                    e.printStackTrace()
-                    isPlaying.value = false
-                }
-
-            } finally {
-
-                // 释放音频设备
-                try {
-                    currentLine?.stop()
-                    currentLine?.flush()
-                    currentLine?.close()
-                } catch (_: Exception) {
-                }
-
-                // 释放 FFmpeg 解码器
-                try {
-                    currentGrabber?.stop()
-                    currentGrabber?.release()
-                } catch (_: Exception) {
-                }
-
-                // 只允许当前播放任务更新状态
-                if (thisPlayId == playId) {
-
-                    audioLine = null
-                    grabber = null
-                    isPlaying.value = false
-
-                    if (completed) {
-                        currentPosition.value = duration.value
-                        progress.value = 1f
-                    }
-                }
-            }
-
-            // 播放自然结束后，执行播放模式
-            if (completed && thisPlayId == playId) {
-                when (currentPlayMode) {
-                    "顺序" -> nextMusicPlay()
-                    "单曲" -> stillMusicPlay()
-                    "随机" -> randomMusicPlay()
-                }
-            }
-        }
-    }
-
-    // 暂停 / 继续
-    fun togglePlay() {
-
-        val line = audioLine ?: return
-
-        if (isPaused) {
-            isPaused = false
-            line.start()
-            isPlaying.value = true
-        } else {
-            isPaused = true
-            line.stop()
-            isPlaying.value = false
-        }
-    }
-
-    // 接收进度条的跳转请求
-    private val seekRequest = AtomicLong(-1L)
-
-    @Volatile
-    private var durationUs = 0L
-
-    fun seekTo(progress: Float) {
-        if (durationUs <= 0L) return
-
-        val targetTime = (
-                progress.coerceIn(0f, 1f) * durationUs
-                ).toLong()
-
-        seekRequest.set(targetTime)
-    }
-    // 停止
-    fun stop() {
-
-        // 让旧播放线程退出
-        playId++
-
-        isPaused = false
-
-        try {
-            audioLine?.stop()
-            audioLine?.flush()
-            audioLine?.close()
-        } catch (_: Exception) {
-        }
-
-        try {
-            grabber?.stop()
-            grabber?.release()
-        } catch (_: Exception) {
-        }
-
-        audioLine = null
-        grabber = null
-
-        isPlaying.value = false
-
-        AudioAnalyzer.reset()
-
+    private fun resetVisual() {
         spectrum.value = FloatArray(200)
         audioRms.value = 0f
         beatStrength.value = 0f
     }
 
-    // 更新进度
-    fun updateProgress() {
-        // 进度在解码线程中更新
-        // 这里保留接口，兼容原来的 PlayerBar 调用
+    private inline fun publish(session: Session, action: () -> Unit) {
+        synchronized(lock) {
+            if (active === session) action()
+        }
     }
+
+    fun play(path: String) {
+        val session = Session(path)
+        synchronized(lock) {
+            active = session
+            isPlaying.value = false
+            currentPath.value = path
+            currentPosition.value = 0L
+            duration.value = 0L
+            progress.value = 0f
+            resetVisual()
+            worker.execute { runSession(session) }
+        }
+    }
+
+    private fun runSession(session: Session) {
+        if (active !== session) return
+        var completed = false
+        try {
+            AudioAnalyzer.reset()
+            val file = File(session.path)
+            require(file.isFile) { "Music file not found: ${session.path}" }
+
+            val decoder = FFmpegFrameGrabber(file)
+            try {
+                decoder.setSampleRate(44100)
+                decoder.setAudioChannels(2)
+                decoder.setSampleFormat(AV_SAMPLE_FMT_S16)
+                decoder.start()
+                if (active !== session) return
+                session.durationUs = decoder.lengthInTime
+                publish(session) { duration.value = session.durationUs / 1_000_000L }
+
+                val line = AudioSystem.getSourceDataLine(outputFormat)
+                try {
+                    // Small buffer bounds playback latency and cancellation delay.
+                    line.open(outputFormat, 16384)
+                    if (active !== session) return
+                    var running = !session.paused
+                    if (running) line.start()
+                    publish(session) {
+                        session.ready = true
+                        isPlaying.value = !session.paused
+                    }
+
+                    var pcm = ByteArray(8192)
+                    var offset = 0
+                    var size = 0
+                    var timestamp = 0L
+                    var eof = false
+                    var eofWaitStarted = 0L
+                    val eofTimeoutNanos = (line.bufferSize.toLong() * 1_000_000_000L /
+                        (44100L * 4L)) + 750_000_000L
+                    while (active === session) {
+                        val requested = session.seek.getAndSet(-1L)
+                        if (requested >= 0L) {
+                            line.flush()
+                            eofWaitStarted = 0L
+                            decoder.setTimestamp(requested)
+                            AudioAnalyzer.reset()
+                            offset = 0
+                            size = 0
+                            eof = false
+                            timestamp = requested
+                            publish(session) {
+                                resetVisual()
+                                updatePosition(session, requested)
+                            }
+                        }
+
+                        if (session.paused) {
+                            eofWaitStarted = 0L
+                            if (running) {
+                                line.stop()
+                                running = false
+                            }
+                            Thread.sleep(10)
+                            continue
+                        }
+                        if (!running) {
+                            line.start()
+                            running = true
+                        }
+
+                        if (offset == size) {
+                            if (eof) {
+                                // Java Sound mixers do not all report exact frame positions.
+                                // Poll queue capacity, with a bounded fallback, without blocking commands.
+                                val now = System.nanoTime()
+                                if (eofWaitStarted == 0L) eofWaitStarted = now
+                                if (line.available() >= line.bufferSize ||
+                                    now - eofWaitStarted >= eofTimeoutNanos) {
+                                    synchronized(lock) {
+                                        if (active === session && !session.paused && session.seek.get() < 0L) {
+                                            completed = true
+                                            session.ready = false
+                                        }
+                                    }
+                                    if (completed || active !== session) break
+                                }
+                                Thread.sleep(5)
+                                continue
+                            }
+                            val frame = decoder.grabSamples()
+                            if (frame == null) {
+                                eof = true
+                                continue
+                            }
+                            val samples = frame.samples ?: continue
+                            val buffer = samples.firstOrNull() as? ShortBuffer
+                                ?: error("Expected interleaved 16-bit PCM")
+                            val analysis = AudioAnalyzer.process(buffer)
+                            if (analysis != null) publish(session) {
+                                spectrum.value = analysis.spectrum
+                                audioRms.value = analysis.rms
+                                beatStrength.value = analysis.beatStrength
+                            }
+
+                            size = buffer.remaining() / 2 * 4
+                            if (pcm.size < size) pcm = ByteArray(size)
+                            offset = 0
+                            var i = 0
+                            while (i < size) {
+                                val value = buffer.get().toInt()
+                                pcm[i++] = value.toByte()
+                                pcm[i++] = (value shr 8).toByte()
+                            }
+                            timestamp = decoder.timestamp
+                        }
+
+                        // Only write the available, frame-aligned portion so pause/seek/stop
+                        // can be serviced even when the device buffer is full.
+                        val count = minOf(line.available(), size - offset) / 4 * 4
+                        if (count > 0) {
+                            val written = line.write(pcm, offset, count)
+                            offset += written
+                            if (offset == size) publish(session) {
+                                updatePosition(session, timestamp)
+                            }
+                        } else {
+                            Thread.sleep(5)
+                        }
+                    }
+                } finally {
+                    runCatching { line.stop() }
+                    runCatching { line.flush() }
+                    runCatching { line.close() }
+                }
+            } finally {
+                runCatching { decoder.stop() }
+                runCatching { decoder.release() }
+            }
+        } catch (e: Exception) {
+            if (active === session) e.printStackTrace()
+        } finally {
+            publish(session) {
+                session.ready = false
+                isPlaying.value = false
+                resetVisual()
+                if (completed) {
+                    currentPosition.value = duration.value
+                    progress.value = 1f
+                }
+            }
+        }
+
+        if (completed) {
+            // Playlist operations belong to the UI thread, not the decoder thread.
+            SwingUtilities.invokeLater {
+                synchronized(lock) {
+                    if (active === session && !session.paused && session.seek.get() < 0L) {
+                        when (currentPlayMode) {
+                            "单曲" -> stillMusicPlay()
+                            "随机" -> randomMusicPlay()
+                            else -> nextMusicPlay()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updatePosition(session: Session, position: Long) {
+        currentPosition.value = position.coerceAtLeast(0L) / 1_000_000L
+        val total = session.durationUs
+        if (total > 0L) {
+            progress.value = (position.toDouble() / total).toFloat().coerceIn(0f, 1f)
+        }
+    }
+
+    fun togglePlay() {
+        synchronized(lock) {
+            val session = active ?: return
+            if (!session.ready) return
+            session.paused = !session.paused
+            isPlaying.value = !session.paused
+        }
+    }
+
+    fun seekTo(progress: Float) {
+        synchronized(lock) {
+            val session = active ?: return
+            if (session.ready && session.durationUs > 0L) {
+                session.seek.set((progress.coerceIn(0f, 1f).toDouble() * session.durationUs).toLong())
+            }
+        }
+    }
+
+    fun stop() {
+        synchronized(lock) {
+            active = null
+            isPlaying.value = false
+            resetVisual()
+        }
+    }
+
+    // Retained for source compatibility.
+    fun updateProgress() = Unit
 }
