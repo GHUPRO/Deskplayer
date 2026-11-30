@@ -1,0 +1,303 @@
+package org.example.deskplayer
+
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * osu! 风格主菜单视觉组件
+ *
+ * 纯 UI，无点击、无菜单、无音频依赖。
+ */
+@Composable
+fun OsuMenuVisual(
+    modifier: Modifier = Modifier,
+    amplitudes: FloatArray,
+    rms: Float,
+    beatStrength: Float
+) {
+    val transition = rememberInfiniteTransition(label = "osu_visual")
+
+    // 背景三角形的移动相位
+    val backgroundPhase = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(18000, easing = LinearEasing)
+        ),
+        label = "background_phase"
+    )
+
+
+
+    // 模拟节拍的周期性脉冲
+    val pulse = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(650, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "logo_pulse"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF20204B)),
+        contentAlignment = Alignment.Center
+    ) {
+        // 第一层：背景渐变与漂浮三角形
+        BackgroundLayer(
+            phase = backgroundPhase.value,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 第二层：环绕 Logo 的放射频谱
+        SpectrumLayer(
+            modifier = Modifier.fillMaxSize(),
+            amplitudes = amplitudes
+        )
+
+        // 第三层：中心圆形及扩散圆环
+        LogoLayer(
+            pulse = pulse.value,
+            rms = rms,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 第四层：Logo 字样
+        // 后续可替换成 osu! 官方 Logo 图片资源
+        Text(
+            text = "osu!",
+            modifier = Modifier.align(Alignment.Center),
+            color = Color.White,
+            fontSize = 48.sp,
+            fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.SansSerif,
+            letterSpacing = (-2).sp
+        )
+    }
+}
+
+/**
+ * 背景层：蓝紫色渐变 + 漂浮三角形。
+ */
+@Composable
+private fun BackgroundLayer(
+    phase: Float,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF171A42),
+                    Color(0xFF34346D),
+                    Color(0xFF20204B),
+                    Color(0xFF15172F)
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height)
+            )
+        )
+
+        val triangleCount = 32
+
+        for (i in 0 until triangleCount) {
+            val seed = i * 73.13f
+
+            val x = ((seed * 0.618f) % 1f) * size.width
+            val initialY = ((seed * 0.317f) % 1f) * size.height
+
+            // 向上漂浮，循环出现
+            val y = (
+                    initialY - phase * size.height * 0.6f +
+                            size.height
+                    ) % size.height
+
+            val triangleSize = 12f + (i % 5) * 9f
+            val alpha = 0.08f + (i % 4) * 0.025f
+
+            val path = Path().apply {
+                moveTo(x, y)
+                lineTo(x + triangleSize, y + triangleSize * 0.866f)
+                lineTo(x - triangleSize, y + triangleSize * 0.866f)
+                close()
+            }
+
+            // 只画三角形边缘
+            drawPath(
+                path = path,
+                color = Color(0xFFB6B9FF).copy(alpha = alpha),
+                style = Stroke(width = 1.5f)
+            )
+        }
+    }
+}
+
+/**
+ * 频谱层：
+ * 参考 LogoVisualisation.cs：
+ * bars_per_visualiser = 200
+ * visualiser_rounds = 5
+ *
+ * 当前使用程序生成的振幅，尚未接入真实音频。
+ */
+@Composable
+fun SpectrumLayer(
+    modifier: Modifier = Modifier,
+    amplitudes: FloatArray
+) {
+    Canvas(modifier = modifier) {
+
+        val center = Offset(
+            size.width / 2f,
+            size.height / 2f
+        )
+
+        val minSide = minOf(size.width, size.height)
+
+        val baseRadius = minSide * 0.19f
+        val maxBarLength = minSide * 0.11f
+
+        val barCount = amplitudes.size
+
+        for (i in 0 until barCount) {
+
+            val angle =
+                (2.0 * PI * i / barCount).toFloat()
+
+            val amplitude = amplitudes
+                .getOrElse(i) { 0f }
+                .coerceIn(0f, 1f)
+
+            val visualAmplitude = kotlin.math.sqrt(amplitude)
+
+            val barLength =
+                maxBarLength * visualAmplitude
+
+            val startRadius = baseRadius
+            val endRadius = baseRadius + barLength
+
+            val start = Offset(
+                x = center.x + cos(angle) * startRadius,
+                y = center.y + sin(angle) * startRadius
+            )
+
+            val end = Offset(
+                x = center.x + cos(angle) * endRadius,
+                y = center.y + sin(angle) * endRadius
+            )
+
+            drawLine(
+                color = Color(0xFF00BCFF).copy(
+                    alpha = 0.35f + visualAmplitude * 0.65f
+                ),
+                start = start,
+                end = end,
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+
+/**
+ * Logo 层：
+ * 粉色圆形、渐变填充、白色边框、脉冲扩散环。
+ */
+@Composable
+private fun LogoLayer(
+    pulse: Float,
+    rms: Float,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val center = Offset(
+            x = size.width / 2f,
+            y = size.height / 2f
+        )
+
+        val minSide = size.minDimension
+
+        val baseRadius = minSide * 0.19f
+        val audioScale = 1f + rms.coerceIn(0f, 0.5f) * 0.12f
+
+        val radius = baseRadius *
+                (1f + pulse * 0.018f) *
+                audioScale
+
+        // 外部扩散圆环
+        val rippleRadius = baseRadius * (1.05f + pulse * 0.12f)
+
+        drawCircle(
+            color = Color.White.copy(
+                alpha = 0.16f * (1f - pulse * 0.5f)
+            ),
+            radius = rippleRadius,
+            center = center,
+            style = Stroke(width = minSide * 0.005f)
+        )
+
+        // 圆形本体
+        drawCircle(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFFF66AB),
+                    Color(0xFFCC5289)
+                ),
+                startY = center.y - radius,
+                endY = center.y + radius
+            ),
+            radius = radius,
+            center = center
+        )
+
+        // 白色外边框
+        drawCircle(
+            color = Color.White,
+            radius = radius,
+            center = center,
+            style = Stroke(width = minSide * 0.012f)
+        )
+
+        // 轻微高光
+        drawCircle(
+            color = Color.White.copy(alpha = 0.08f),
+            radius = radius * 0.88f,
+            center = Offset(
+                center.x,
+                center.y - radius * 0.08f
+            )
+        )
+    }
+}

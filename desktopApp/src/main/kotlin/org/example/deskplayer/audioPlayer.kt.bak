@@ -1,0 +1,142 @@
+package org.example.deskplayer
+
+import javax.sound.sampled.*
+import java.io.File
+import kotlin.concurrent.thread
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.delay
+import org.example.deskplayer.PlayerState.currentPlayMode
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioSystem
+
+object AudioPlayer {
+
+    public var clip: Clip? = null
+    private var endHandled = false
+
+    // 播放状态
+    val isPlaying = mutableStateOf(false)
+    // 当前播放进度（秒）
+    val currentPosition = mutableStateOf(0L)
+    // 音频总时长（秒）
+    val duration = mutableStateOf(0L)
+    // 进度比例 0.0 ~ 1.0
+    val progress = mutableStateOf(0f)
+
+
+
+    // 当前播放文件
+    val currentPath = mutableStateOf("")
+
+    // 播放文件
+    fun play(path: String) {
+        thread {
+            try {
+                stop()
+                endHandled = false
+                val file = File(path)
+                if (!file.exists()) return@thread
+
+//                val originalStream = AudioSystem.getAudioInputStream(File(path))
+//                val originalFormat = originalStream.format
+//
+//                val targetFormat = AudioFormat(
+//                    AudioFormat.Encoding.PCM_SIGNED,
+//                    originalFormat.sampleRate,
+//                    16,
+//                    originalFormat.channels,
+//                    originalFormat.channels * 2,
+//                    originalFormat.sampleRate,
+//                    false
+//                )
+//
+//                val convertedStream = AudioSystem.getAudioInputStream(
+//                    targetFormat,
+//                    originalStream
+//                )
+//
+//                val newClip = AudioSystem.getClip()
+//                newClip.open(convertedStream)
+//
+//                convertedStream.close()
+//                originalStream.close()
+                val audioStream = AudioSystem.getAudioInputStream(file)
+                val newClip = AudioSystem.getClip()
+                newClip.open(audioStream)
+                duration.value = newClip.microsecondLength / 1_000_000
+                currentPosition.value = 0L
+                progress.value = 0f
+
+                newClip.addLineListener { event ->
+                    if (event.type == LineEvent.Type.STOP) {
+                        if (newClip.microsecondPosition >= newClip.microsecondLength) {
+                            isPlaying.value = false
+                        }
+                    }
+                }
+
+                clip = newClip
+                currentPath.value = path
+                newClip.start()
+                isPlaying.value = true
+
+            } catch (e: Exception) {
+                e.printStackTrace()
+                isPlaying.value = false
+                nextMusicPlay()
+            }
+        }
+    }
+    fun updateProgress() {
+        val currentClip = clip ?: return
+
+        if (currentClip.isOpen) {
+            val position = currentClip.microsecondPosition
+            val length = currentClip.microsecondLength
+
+            currentPosition.value = position / 1_000_000
+
+            if (length > 0) {
+                progress.value =
+                    (position.toFloat() / length).coerceIn(0f, 1f)
+            }
+        }
+
+        if (currentClip.microsecondLength > 0 && currentClip.microsecondPosition >= currentClip.microsecondLength - 100_000 && !endHandled) {
+            endHandled = true
+
+            if (currentPlayMode == "顺序"){
+                nextMusicPlay()
+            }
+            if (currentPlayMode == "单曲"){
+                stillMusicPlay()
+            }
+            if (currentPlayMode == "随机"){
+                randomMusicPlay()
+            }
+
+
+
+        }
+    }
+    // 暂停 / 继续
+    fun togglePlay() {
+        val currentClip = clip ?: return
+
+        if (currentClip.isRunning) {
+            currentClip.stop()
+            isPlaying.value = false
+        } else {
+            currentClip.start()
+            isPlaying.value = true
+        }
+    }
+
+    // 停止
+    fun stop() {
+        clip?.stop()
+        clip?.close()
+        clip = null
+        isPlaying.value = false
+    }
+}
