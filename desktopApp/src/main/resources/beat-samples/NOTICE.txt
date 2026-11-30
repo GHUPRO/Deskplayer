@@ -1,0 +1,7 @@
+Original osu! menu samples: osu-logo-heartbeat.wav and osu-logo-downbeat.wav.
+Copyright ppy and respective contributors. CC BY-NC 4.0.
+https://github.com/ppy/osu-resources/tree/81408e476c3a2e5a0767bfa778e684f0553af169
+https://github.com/ppy/osu-resources/blob/81408e476c3a2e5a0767bfa778e684f0553af169/LICENCE.md
+https://creativecommons.org/licenses/by-nc/4.0/
+Original WAVs unmodified; playback rate and mix gain vary in DeskPlayer.
+Place the two local WAVs alongside this notice. No automatic download.
