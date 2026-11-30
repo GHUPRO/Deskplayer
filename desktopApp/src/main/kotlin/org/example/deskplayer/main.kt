@@ -24,7 +24,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.Button
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -86,7 +90,6 @@ object PlayerState {
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() = application {
-    MusicLibrary.loadMusic()
     Window(
         onCloseRequest = { AudioPlayer.stop(); exitApplication() },
         title = "Deskplayer",
@@ -94,8 +97,21 @@ fun main() = application {
     ) {
         val syncState = remember { OsuSyncUiState() }
         val syncScope = rememberCoroutineScope()
+        val listState = rememberLazyListState()
+        LaunchedEffect(Unit) {
+            syncState.syncing.value = true
+            try {
+                MusicLibrary.reloadMusic()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                syncState.status.value = "读取音乐库失败：" + (e.message ?: e.javaClass.simpleName)
+            } finally {
+                syncState.syncing.value = false
+            }
+        }
         Box(modifier = Modifier.fillMaxSize()) {
-            PlayerVisual()
+            PlayerVisual(listState)
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().fillMaxHeight().align(Alignment.BottomCenter)) {
                 val showList = maxHeight>= 500.dp
                 val showButton = maxWidth >= 900.dp
@@ -119,7 +135,7 @@ fun main() = application {
                                 PlayerState.SongListShown = false
                             }
                     )
-                    SongList()
+                    SongList(listState)
                 }
             }
         }
@@ -127,19 +143,45 @@ fun main() = application {
 }
 
 
+// Plain cache updated only after successful composition. While scrolling, no
+// high-frequency audio state is read by this composable.
+private class VisualFrame(
+    val amplitudes: FloatArray = FloatArray(200),
+    val rms: Float = 0f,
+    val beat: Float = 0f
+)
+
+private class VisualFrameCache {
+    var frame = VisualFrame()
+}
+
 @Composable
-private fun PlayerVisual() {
+private fun PlayerVisual(listState: LazyListState) {
+    val renderActive = !PlayerState.SongListShown || !listState.isScrollInProgress
+    val playing = AudioPlayer.isPlaying.value
+    val cache = remember { VisualFrameCache() }
+    val frame = if (renderActive) {
+        val latest = VisualFrame(
+            AudioPlayer.spectrum.value,
+            AudioPlayer.audioRms.value,
+            AudioPlayer.beatStrength.value
+        )
+        SideEffect { cache.frame = latest }
+        latest
+    } else cache.frame
+
     OsuMenuVisual(
-        modifier = Modifier.fillMaxSize(),
-        amplitudes = AudioPlayer.spectrum.value,
-        rms = AudioPlayer.audioRms.value,
-        beatStrength = AudioPlayer.beatStrength.value,
-        isPlaying = AudioPlayer.isPlaying.value
+        modifier = Modifier.fillMaxSize().graphicsLayer(),
+        amplitudes = frame.amplitudes,
+        rms = frame.rms,
+        beatStrength = frame.beat,
+        isPlaying = playing,
+        renderActive = renderActive
     )
 }
 
 class OsuSyncUiState {
-    val syncing = mutableStateOf(false)
+    val syncing = mutableStateOf(true)
     val status = mutableStateOf("")
     val lastRoot = mutableStateOf(OsuLazerSync.defaultRoot)
 }
@@ -157,7 +199,19 @@ fun CtList(syncState: OsuSyncUiState, scope: kotlinx.coroutines.CoroutineScope) 
             Text("List")
         }
         Button(onClick = {
-            MusicLibrary.loadMusic()
+            syncing = true
+            scope.launch {
+                try {
+                    MusicLibrary.reloadMusic()
+                    status = "音乐库已刷新"
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    status = "刷新失败：" + (e.message ?: e.javaClass.simpleName)
+                } finally {
+                    syncing = false
+                }
+            }
         }, enabled = !syncing, modifier = Modifier.height(50.dp),colors = buttonColors(Color(0xFF00BCFF))){
             Text("Reload")
         }
@@ -178,7 +232,7 @@ fun CtList(syncState: OsuSyncUiState, scope: kotlinx.coroutines.CoroutineScope) 
                     scope.launch {
                         try {
                             val report = withContext(Dispatchers.IO) { OsuLazerSync.sync(root) }
-                            MusicLibrary.loadMusic()
+                            MusicLibrary.reloadMusic()
                             status = report.toString()
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
@@ -204,7 +258,7 @@ fun changeSongListShown(){
     PlayerState.SongListShown = !PlayerState.SongListShown
 }
 @Composable
-fun SongList() {
+fun SongList(listState: LazyListState) {
     AnimatedVisibility(
         visible = PlayerState.SongListShown,
         enter = slideInHorizontally(
@@ -221,6 +275,7 @@ fun SongList() {
         )
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(0.4f)
@@ -236,18 +291,37 @@ fun SongList() {
                 )
                 .padding(10.dp)
         ) {
-            items(MusicLibrary.musicList) { music ->
-                Button(
+            itemsIndexed(
+                items = MusicLibrary.musicList,
+                key = { _, music -> music.path },
+                contentType = { _, _ -> "song" }
+            ) { index, music ->
+                // Flat, fixed-height row: no elevation, ripple animation, or
+                // extra Material Button layout per visible item.
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 3.dp).height(50.dp).background(color = Color.Blue),colors = buttonColors(Color(0xFF00BCFF)),
-                    onClick = {
-                        playMusicAt(MusicLibrary.musicList.indexOf(music))
-                    }
+                        .padding(vertical = 3.dp)
+                        .height(50.dp)
+                        .background(Color(0xFF00BCFF))
+                        .clickable(
+                            interactionSource = null,
+                            indication = null,
+                            role = androidx.compose.ui.semantics.Role.Button
+                        ) {
+                            val songs = MusicLibrary.musicList
+                            val actualIndex = if (songs.getOrNull(index)?.path == music.path) index
+                                else songs.indexOfFirst { it.path == music.path }
+                            playMusicAt(actualIndex)
+                        }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = music.name,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -435,15 +509,7 @@ fun PlayerBar(showB: Boolean,showT: Boolean) {
                             )
                         }
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(
-                                if (isDragging) sliderProgress
-                                else currentProgress
-                            )
-                            .fillMaxHeight()
-                            .background(Color.Blue)
-                    )
+                    PlaybackProgressFill(isDragging, sliderProgress)
                 }
             }
             Spacer(modifier = Modifier.width(20.dp))
@@ -488,3 +554,10 @@ fun PlayerBar(showB: Boolean,showT: Boolean) {
 }
 
 
+
+// Scope frequent progress reads to the small fill, not the entire player bar.
+@Composable
+private fun PlaybackProgressFill(dragging: Boolean, sliderProgress: Float) {
+    val fraction = if (dragging) sliderProgress else AudioPlayer.progress.value
+    Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(Color.Blue))
+}

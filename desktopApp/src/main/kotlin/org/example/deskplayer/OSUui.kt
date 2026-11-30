@@ -37,6 +37,10 @@ private val OsuPink = Color(0xFFFFFFFF)
 private val OsuBlue = Color(0xFFFFFFFF)
 private val OsuPurple = Color(0xFFFFFFFF)
 
+// Radius multiplier at a full-strength beat: 1.25 instead of 1.80.
+// Shared by the logo and ray ring so their edges remain aligned.
+private const val LOGO_BEAT_SCALE = 0.25f
+
 // 主入口
 @Composable
 fun OsuMenuVisual(
@@ -44,12 +48,13 @@ fun OsuMenuVisual(
     amplitudes: FloatArray,
     rms: Float,
     beatStrength: Float,
-    isPlaying: Boolean = true
+    isPlaying: Boolean = true,
+    renderActive: Boolean = true
 ) {
     // A single animation clock, retained across pause/resume.
     val elapsed = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
+    LaunchedEffect(isPlaying, renderActive) {
+        if (!isPlaying || !renderActive) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
@@ -85,6 +90,7 @@ fun OsuMenuVisual(
             beatStrength = beatPulse,
             elapsed = elapsed,
             isPlaying = isPlaying,
+            renderActive = renderActive,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -183,16 +189,19 @@ private fun SpectrumLayer(
     beatStrength: Float,
     elapsed: androidx.compose.runtime.FloatState,
     isPlaying: Boolean,
+    renderActive: Boolean,
     modifier: Modifier = Modifier
 ) {
     val targetAmplitudes = rememberUpdatedState(amplitudes)
     val animatedAmplitudes = remember { mutableStateOf(FloatArray(RAY_COUNT)) }
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, renderActive) {
         if (!isPlaying) {
             animatedAmplitudes.value = FloatArray(RAY_COUNT)
             return@LaunchedEffect
         }
-        val current = FloatArray(RAY_COUNT)
+        if (!renderActive) return@LaunchedEffect
+        // Continue from the last drawn spectrum when scrolling finishes.
+        val current = animatedAmplitudes.value.copyOf()
         var lastFrame = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
@@ -225,7 +234,7 @@ private fun SpectrumLayer(
         val center = Offset(size.width / 2f, size.height / 2f)
         val beat = beatStrength.coerceIn(0f, 1f)
         // Match the logo's instantaneous radius, including its RMS scaling.
-        val radius = size.minDimension * 0.155f * (1f + beat * 0.8f) *
+        val radius = size.minDimension * 0.155f * (1f + beat * LOGO_BEAT_SCALE) *
             (1f + (if (isPlaying) rms.coerceIn(0f, 1f) else 0f) * 0.025f)
         // Fixed logical length, NOT a fraction of the available window or remaining space.
         val lengthScale = RAY_LENGTH_DP.dp.toPx() * (1f + beat * 0.30f)
@@ -299,7 +308,7 @@ private fun LogoLayer(
         val baseRadius = minSide * 0.155f
 
         // 节拍造成明显放大，音量提供轻微变化
-        val beatScale = 1f + beat * 0.8f
+        val beatScale = 1f + beat * LOGO_BEAT_SCALE
         val volumeScale = 1f + volume * 0.025f
 
         val radius = baseRadius * beatScale * volumeScale
@@ -309,10 +318,10 @@ private fun LogoLayer(
             color = OsuPink.copy(
                 alpha = 0.10f + beat * 0.28f
             ),
-            radius = radius * (1.3f + beat * 0.25f),
+            radius = radius * (1.3f + beat * 0.10f),
             center = center,
             style = Stroke(
-                width = 7f + beat * 9f
+                width = 7f + beat * 4f
             )
         )
 

@@ -17,3 +17,5 @@
 本分支已整合 perf/playback-render-optimization 的单线程 Session 播放、FFT 优化、暂停渲染及播放路径定位。同步仍需 Windows 实机验证。
 
 Realm Kotlin JVM 的 realm_open 自动注册初始化回调，与 IMMUTABLE 模式冲突。因此使用 AUTOMATIC 模式打开独立临时副本，不设置 schema、不调用写事务，原始 client.realm 不受影响。
+
+列表优化：稳定 path key、固定高度轻量行、独立进度条更新、异步扫描曲库；列表滚动期间冻结背景/频谱动画，结束后从最后一帧恢复。圆球与射线起点共用 LOGO_BEAT_SCALE = 0.25f，原 0.8f；射线自身长度参数保持不变。

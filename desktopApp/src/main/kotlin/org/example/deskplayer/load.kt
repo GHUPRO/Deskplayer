@@ -1,6 +1,8 @@
 package org.example.deskplayer
 
 import androidx.compose.runtime.mutableStateListOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import org.jaudiotagger.audio.AudioFileIO
 import androidx.compose.ui.graphics.ImageBitmap
@@ -28,27 +30,35 @@ object MusicLibrary {
 
     val musicList = mutableStateListOf<MusicFile>()
 
-    // 启动时调用
-    fun loadMusic() {
+    // Keep directory walking and .osu parsing off the UI thread.
+    suspend fun reloadMusic() {
+        val updated = withContext(Dispatchers.IO) { scanMusic() }
+        applyMusic(updated)
+    }
+
+    private fun scanMusic(): List<MusicFile> {
         if (!musicFolder.exists()) {
             musicFolder.mkdirs()
-            return
+            return emptyList()
         }
 
         val files = musicFolder.walkTopDown()
             .filter { it.isFile }
             .filter { it.extension.lowercase() in extensions }
 
-        val previousPath = AudioPlayer.currentPath.value.ifEmpty {
-            musicList.getOrNull(PlayerState.currentMusicIndex)?.path.orEmpty()
-        }
-        val updated = files.map { file ->
+        return files.map { file ->
             val map = if (OsuLazerSync.isExportedAudio(file)) {
                 runCatching { OsuBeatmap.read(File(file.parentFile, "beatmap.osu")) }.getOrNull()
             } else null
             val name = map?.let { listOf(it.artist, it.title).filter(String::isNotBlank).joinToString(" - ") }
             MusicFile(name?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension, file.absolutePath, map)
         }.toList().sortedBy { it.path.lowercase() }
+    }
+
+    private fun applyMusic(updated: List<MusicFile>) {
+        val previousPath = AudioPlayer.currentPath.value.ifEmpty {
+            musicList.getOrNull(PlayerState.currentMusicIndex)?.path.orEmpty()
+        }
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
             musicList.clear()
             musicList.addAll(updated)
