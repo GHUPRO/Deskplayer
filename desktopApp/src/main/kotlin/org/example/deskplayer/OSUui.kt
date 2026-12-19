@@ -53,6 +53,8 @@ fun OsuMenuVisual(
     isPlaying: Boolean = true,
     renderActive: Boolean = true,
     soundEnabled: Boolean = false,
+    sideFlash: Float = 0f,
+    paused: Boolean = false,
     flashStrength: Float = 0f,
     onToggleSound: () -> Unit = {}
 ) {
@@ -69,12 +71,21 @@ fun OsuMenuVisual(
         }
     }
 
-    // Logo 呼吸
+    val intensity by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(if (paused) 420 else if (isPlaying) 90 else 0, easing = LinearEasing),
+        label = "visual_release"
+    )
+    val edge by animateFloatAsState(
+        targetValue = if (isPlaying) sideFlash else 0f,
+        animationSpec = tween(if (paused) 220 else if (isPlaying) 45 else 0, easing = LinearEasing),
+        label = "kiai_edges"
+    )
     // 节拍响应：圆球和射线圈共用同一个值
     val beatPulse by animateFloatAsState(
         targetValue = if (isPlaying) beatStrength.coerceIn(0f, 1f) else 0f,
         animationSpec = tween(
-            durationMillis = 70,
+            durationMillis = if (paused) 420 else 70,
             easing = LinearEasing
         ),
         label = "beat_pulse"
@@ -89,21 +100,34 @@ fun OsuMenuVisual(
             modifier = Modifier.fillMaxSize()
         )
 
+        if (edge > 0f) {
+            Canvas(Modifier.fillMaxSize()) {
+                val light = Color.White.copy(alpha = 0.46f * edge * intensity)
+                val width = size.width * 0.24f
+                val strip = Size(width, size.height)
+                drawRect(Brush.horizontalGradient(listOf(light, Color.Transparent), 0f, width),
+                    size = strip)
+                val right = size.width - width
+                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, light), right, size.width),
+                    topLeft = Offset(right, 0f), size = strip)
+            }
+        }
+
         SpectrumLayer(
             amplitudes = amplitudes,
-            rms = rms,
-            beatStrength = beatPulse,
+            rms = rms * intensity,
+            beatStrength = beatPulse * intensity,
             elapsed = elapsed,
-            isPlaying = isPlaying,
+            intensity = intensity,
             renderActive = renderActive,
             modifier = Modifier.fillMaxSize()
         )
 
         LogoLayer(
-            beatStrength = beatPulse,
-            rms = if (isPlaying) rms else 0f,
+            beatStrength = beatPulse * intensity,
+            rms = rms * intensity,
             soundEnabled = soundEnabled,
-            flashStrength = if (isPlaying && soundEnabled) flashStrength else 0f,
+            flashStrength = if (isPlaying && soundEnabled) flashStrength * intensity else 0f,
             onToggleSound = onToggleSound,
             modifier = Modifier.fillMaxSize(),
         )
@@ -196,14 +220,15 @@ private fun SpectrumLayer(
     rms: Float,
     beatStrength: Float,
     elapsed: androidx.compose.runtime.FloatState,
-    isPlaying: Boolean,
+    intensity: Float,
     renderActive: Boolean,
     modifier: Modifier = Modifier
 ) {
     val targetAmplitudes = rememberUpdatedState(amplitudes)
     val animatedAmplitudes = remember { mutableStateOf(FloatArray(RAY_COUNT)) }
-    LaunchedEffect(isPlaying, renderActive) {
-        if (!isPlaying) {
+    val visible = intensity > 0f
+    LaunchedEffect(visible, renderActive) {
+        if (!visible) {
             animatedAmplitudes.value = FloatArray(RAY_COUNT)
             return@LaunchedEffect
         }
@@ -243,9 +268,9 @@ private fun SpectrumLayer(
         val beat = beatStrength.coerceIn(0f, 1f)
         // Match the logo's instantaneous radius, including its RMS scaling.
         val radius = size.minDimension * 0.155f * (1f + beat * LOGO_BEAT_SCALE) *
-            (1f + (if (isPlaying) rms.coerceIn(0f, 1f) else 0f) * 0.025f)
+            (1f + rms.coerceIn(0f, 1f) * 0.025f)
         // Fixed logical length, NOT a fraction of the available window or remaining space.
-        val lengthScale = RAY_LENGTH_DP.dp.toPx() * (1f + beat * 0.30f)
+        val lengthScale = intensity * RAY_LENGTH_DP.dp.toPx() * (1f + beat * 0.30f)
         val spectrum = animatedAmplitudes.value
         spectrum.copyInto(sorted)
         sorted.sort()
@@ -281,7 +306,7 @@ private fun SpectrumLayer(
                 val level = levels[i]
                 val alpha = 0.6f + 0.14f * (level / (level + 0.15f))
                 drawLine(
-                    color = Color.White.copy(alpha = alpha),
+                    color = Color.White.copy(alpha = alpha * intensity),
                     start = Offset(center.x + dx * radius, center.y + dy * radius),
                     end = Offset(center.x + dx * endRadius, center.y + dy * endRadius),
                     strokeWidth = width,

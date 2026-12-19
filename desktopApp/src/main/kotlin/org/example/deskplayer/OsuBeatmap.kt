@@ -26,8 +26,24 @@ data class OsuBeatmap(
     val artist: String,
     val audioFile: String,
     val backgroundFile: String?,
-    val timing: List<OsuTimingPoint>
+    val timing: List<OsuTimingPoint>,
+    // Alternating start/end times, including inherited control points.
+    val kiaiTransitions: List<Double> = emptyList()
 ) {
+    fun sideFlashAt(positionMs: Double): Float {
+        if (!positionMs.isFinite() || kiaiTransitions.isEmpty()) return 0f
+        val hit = kiaiTransitions.binarySearch(positionMs)
+        val index = if (hit >= 0) hit else -hit - 2
+        if (index < 0) return 0f
+        val active = index % 2 == 0
+        val time = if (active) positionMs else kiaiTransitions[index]
+        val start = kiaiTransitions[if (active) index else index - 1]
+        val entry = exp(-(time - start) / 180.0).toFloat()
+        val strength = maxOf(entry, 0.12f + 0.60f * pulseAt(time))
+        val release = (1.0 - (positionMs - time) / 260.0).coerceAtLeast(0.0)
+        return strength * release.toFloat()
+    }
+
     // A red (uninherited) timing point defines a beat grid, not drum onsets.
     fun pulseAt(positionMs: Double): Float {
         val index = timing.binarySearch { it.offsetMs.compareTo(positionMs) }
@@ -75,6 +91,7 @@ data class OsuBeatmap(
             val general = mutableMapOf<String, String>()
             val metadata = mutableMapOf<String, String>()
             val timing = mutableMapOf<Double, OsuTimingPoint>()
+            val effects = sortedMapOf<Double, Boolean>()
             var background: String? = null
             file.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEach { raw ->
@@ -103,10 +120,11 @@ data class OsuBeatmap(
                                 val p = line.split(',')
                                 val offset = p.getOrNull(0)?.trim()?.toDoubleOrNull()
                                 val length = p.getOrNull(1)?.trim()?.toDoubleOrNull()
-                                if (offset != null && length != null && offset.isFinite() &&
-                                    length.isFinite() && length > 0 && (p.size < 7 || p[6].trim() == "1")) {
+                                if (offset == null || !offset.isFinite() || length == null) return@forEach
+                                val flags = p.getOrNull(7)?.trim()?.toIntOrNull() ?: 0
+                                effects[offset] = flags and 1 != 0
+                                if (length.isFinite() && length > 0 && (p.size < 7 || p[6].trim() == "1")) {
                                     val meter = p.getOrNull(2)?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 4
-                                    val flags = p.getOrNull(7)?.trim()?.toIntOrNull() ?: 0
                                     timing[offset] = OsuTimingPoint(offset, length, meter, flags and 8 != 0)
                                 }
                             }
@@ -118,8 +136,12 @@ data class OsuBeatmap(
                 metadata[unicode]?.takeIf { it.isNotBlank() } ?: metadata[standard].orEmpty()
             val audio = general["AudioFilename"]?.takeIf { it.isNotBlank() }
                 ?: error("Missing AudioFilename")
+            val transitions = mutableListOf<Double>()
+            for ((offset, enabled) in effects) {
+                if (enabled != (transitions.size % 2 == 1)) transitions.add(offset)
+            }
             return OsuBeatmap(name("TitleUnicode", "Title"), name("ArtistUnicode", "Artist"),
-                audio, background, timing.values.sortedBy { it.offsetMs })
+                audio, background, timing.values.sortedBy { it.offsetMs }, transitions)
         }
     }
 }

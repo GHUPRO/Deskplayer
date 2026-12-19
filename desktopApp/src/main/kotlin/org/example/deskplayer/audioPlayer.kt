@@ -12,6 +12,36 @@ import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.swing.SwingUtilities
 
+// Ramp over 120 ms of submitted stereo PCM. Keep the original decoder buffer
+// intact so a partial line write can be retried without applying gain twice.
+internal class PauseRamp {
+    private val frames = 44100 * 120 / 1000
+    private var level = frames
+    val silent get() = level == 0
+    val full get() = level == frames
+
+    fun reset(paused: Boolean) { level = if (paused) 0 else frames }
+
+    fun render(src: ByteArray, offset: Int, dst: ByteArray, bytes: Int, paused: Boolean): Int {
+        val count = if (paused) minOf(bytes, level * 4) else bytes
+        val direction = if (paused) -1 else 1
+        for (i in 0 until count step 4) {
+            val gain = (level + direction * (i / 4 + 1)).coerceIn(0, frames)
+            for (j in i..i + 2 step 2) {
+                val sample = (src[offset + j].toInt() and 255) or (src[offset + j + 1].toInt() shl 8)
+                val scaled = sample * gain / frames
+                dst[j] = scaled.toByte()
+                dst[j + 1] = (scaled shr 8).toByte()
+            }
+        }
+        return count
+    }
+
+    fun advance(bytes: Int, paused: Boolean) {
+        level = (level + (if (paused) -bytes else bytes) / 4).coerceIn(0, frames)
+    }
+}
+
 object AudioPlayer {
     private class Session(val path: String, val osuMap: OsuBeatmap?) {
         @Volatile var paused = false
@@ -38,6 +68,8 @@ object AudioPlayer {
     val beatStrength = mutableStateOf(0f)
     val logoSoundEnabled = mutableStateOf(false)
     val hasOsuTiming = mutableStateOf(false)
+    val sideFlash = mutableStateOf(0f)
+    val pauseRequested = mutableStateOf(false)
     val logoFlash = mutableStateOf(0f)
     @Volatile private var logoSoundOn = false
     private val logoVolumeState = androidx.compose.runtime.mutableFloatStateOf(0.35f)
@@ -61,6 +93,7 @@ object AudioPlayer {
     private val outputFormat = AudioFormat(44100f, 16, 2, true, false)
 
     private fun resetVisual() {
+        sideFlash.value = 0f
         spectrum.value = FloatArray(200)
         audioRms.value = 0f
         beatStrength.value = 0f
@@ -78,6 +111,7 @@ object AudioPlayer {
             ?.takeIf { it.timing.isNotEmpty() }
         val session = Session(path, map)
         synchronized(lock) {
+            pauseRequested.value = false
             active = session
             isPlaying.value = false
             currentPath.value = path
@@ -121,6 +155,9 @@ object AudioPlayer {
                         isPlaying.value = !session.paused
                     }
 
+                    val ramp = PauseRamp()
+                    val scratch = ByteArray(line.bufferSize)
+                    var pauseDrainStart = 0L
                     var pcm = ByteArray(8192)
                     var offset = 0
                     var size = 0
@@ -133,6 +170,8 @@ object AudioPlayer {
                         val requested = session.seek.getAndSet(-1L)
                         if (requested >= 0L) {
                             line.flush()
+                            ramp.reset(session.paused)
+                            pauseDrainStart = 0L
                             eofWaitStarted = 0L
                             decoder.setTimestamp(requested)
                             AudioAnalyzer.reset()
@@ -147,15 +186,24 @@ object AudioPlayer {
                             }
                         }
 
-                        if (session.paused) {
+                        val pausing = session.paused
+                        if (pausing && (ramp.silent || eof)) {
                             eofWaitStarted = 0L
                             if (running) {
+                                // Allow the queued fade to reach the speakers without blocking seek/resume.
+                                val now = System.nanoTime()
+                                if (pauseDrainStart == 0L) pauseDrainStart = now
+                                if (line.available() < line.bufferSize && now - pauseDrainStart < eofTimeoutNanos) {
+                                    Thread.sleep(4)
+                                    continue
+                                }
                                 line.stop()
                                 running = false
                             }
                             Thread.sleep(10)
                             continue
                         }
+                        pauseDrainStart = 0L
                         if (!running) {
                             line.start()
                             running = true
@@ -212,17 +260,20 @@ object AudioPlayer {
                         // can be serviced even when the device buffer is full.
                         val count = minOf(line.available(), size - offset) / 4 * 4
                         if (count > 0) {
-                            val written = line.write(pcm, offset, count)
+                            val written = if (pausing || !ramp.full) {
+                                val bytes = ramp.render(pcm, offset, scratch, count, pausing)
+                                line.write(scratch, 0, bytes).also { ramp.advance(it, pausing) }
+                            } else line.write(pcm, offset, count)
                             offset += written
                             if (offset == size) publish(session) {
                                 updatePosition(session, timestamp)
                                 // Estimate audible time by subtracting queued PCM duration.
+                                val queuedBytes = (line.bufferSize - line.available()).coerceAtLeast(0)
+                                val audibleUs = (timestamp + (size - queuedBytes) * 1_000_000.0 /
+                                    (44100 * 4)).coerceAtLeast(0.0)
                                 session.osuMap?.let { map ->
-                                    val queuedBytes = (line.bufferSize - line.available()).coerceAtLeast(0)
-                                    val queuedMs = queuedBytes * 1000.0 / (44100 * 4)
-                                    // FFmpeg timestamp is the start of the decoded PCM frame.
-                                    val frameMs = size * 1000.0 / (44100 * 4)
-                                    val audibleMs = (timestamp / 1000.0 + frameMs - queuedMs).coerceAtLeast(0.0)
+                                    val audibleMs = audibleUs / 1000.0
+                                    sideFlash.value = map.sideFlashAt(audibleMs)
                                     beatStrength.value = map.pulseAt(audibleMs)
                                     logoFlash.value = if (logoSoundOn) map.menuFlashAt(audibleMs) else 0f
                                 }
@@ -283,6 +334,7 @@ object AudioPlayer {
             val session = active ?: return
             if (!session.ready) return
             session.paused = !session.paused
+            pauseRequested.value = session.paused
             isPlaying.value = !session.paused
         }
     }
@@ -298,6 +350,7 @@ object AudioPlayer {
 
     fun stop() {
         synchronized(lock) {
+            pauseRequested.value = false
             active = null
             hasOsuTiming.value = false
             isPlaying.value = false
