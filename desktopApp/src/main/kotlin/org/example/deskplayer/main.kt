@@ -1,11 +1,5 @@
 package org.example.deskplayer
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.OutlinedTextField
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
@@ -327,78 +322,130 @@ private fun LogoVolumeButton() {
 fun changeSongListShown(){
     PlayerState.SongListShown = !PlayerState.SongListShown
 }
+private enum class SongGrouping(val label: String) {
+    ALL("全部歌曲"), ARTIST("艺术家"), INITIAL("曲名首字符"), BPM("BPM"), ORIGIN("导入来源")
+}
+
+private fun MusicFile.songTitle() = osuBeatmap?.title?.takeIf { it.isNotBlank() } ?: name
+
+private fun songGroups(
+    songs: List<MusicFile>, grouping: SongGrouping, query: String
+): Map<String, List<MusicFile>> {
+    val term = query.trim()
+    val matches = if (term.isEmpty()) songs else songs.filter {
+        it.songTitle().contains(term, ignoreCase = true)
+    }
+    if (matches.isEmpty()) return emptyMap()
+    if (grouping == SongGrouping.ALL) return mapOf("" to matches)
+    return matches.groupBy { song ->
+        when (grouping) {
+            SongGrouping.ARTIST -> song.osuBeatmap?.artist?.trim().orEmpty().ifBlank { "未知艺术家" }
+            SongGrouping.INITIAL -> song.songTitle().trimStart().firstOrNull()
+                ?.takeIf { it.isLetterOrDigit() }?.uppercase() ?: "#"
+            SongGrouping.BPM -> song.osuBeatmap?.timing?.firstOrNull()?.let {
+                when (60000.0 / it.beatLengthMs) {
+                    in 0.0..<100.0 -> "0–99 BPM"
+                    in 100.0..<140.0 -> "100–139 BPM"
+                    in 140.0..<180.0 -> "140–179 BPM"
+                    else -> "180 BPM 及以上"
+                }
+            } ?: "未知 BPM"
+            SongGrouping.ORIGIN -> if (song.osuBeatmap == null) "本地音乐" else "osu!lazer"
+            SongGrouping.ALL -> ""
+        }
+    }.toSortedMap()
+}
+
 @Composable
 fun SongList(listState: LazyListState) {
-    AnimatedVisibility(
-        visible = PlayerState.SongListShown,
-        enter = slideInHorizontally(
-            animationSpec = tween(350, easing = FastOutSlowInEasing),
-            initialOffsetX = { -it }
-        ) + fadeIn(
-            animationSpec = tween(350)
-        ),
-        exit = slideOutHorizontally(
-            animationSpec = tween(300),
-            targetOffsetX = { -it }
-        ) + fadeOut(
-            animationSpec = tween(300)
-        )
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(0.4f)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFF5FDFF),
-                            Color(0xFFD9FAFF),
-                            Color(0xFF80DFFF),
-                            Color(0xFF00BCFF)
-                        )
-                    )
-                )
-                .padding(10.dp)
-        ) {
-            itemsIndexed(
-                items = MusicLibrary.musicList,
-                key = { _, music -> music.path },
-                contentType = { _, _ -> "song" }
-            ) { index, music ->
-                // Flat, fixed-height row: no elevation, ripple animation, or
-                // extra Material Button layout per visible item.
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .height(50.dp)
-                        .background(Color(0xFF00BCFF))
-                        .clickable(
-                            interactionSource = null,
-                            indication = null,
-                            role = androidx.compose.ui.semantics.Role.Button
-                        ) {
-                            val songs = MusicLibrary.musicList
-                            val actualIndex = if (songs.getOrNull(index)?.path == music.path) index
-                                else songs.indexOfFirst { it.path == music.path }
-                            playMusicAt(actualIndex)
+    var panelOpen by remember { mutableStateOf(false) }
+    var grouping by remember { mutableStateOf(SongGrouping.ALL) }
+    var query by remember { mutableStateOf("") }
+    val songs = MusicLibrary.musicList.toList()
+    val groups = remember(songs, grouping, query) { songGroups(songs, grouping, query) }
+    val scope = rememberCoroutineScope()
+    fun resetScroll() {
+        scope.launch { listState.scrollToItem(0) }
+    }
+    BoxWithConstraints(Modifier.fillMaxHeight().fillMaxWidth()) {
+        val listWidth = maxWidth * 0.4f
+        val panelWidth = minOf(240.dp, maxWidth * 0.55f)
+        Row(Modifier.fillMaxHeight()) {
+            Column(
+                Modifier.fillMaxHeight().width(listWidth)
+                    .background(Brush.verticalGradient(listOf(
+                        Color(0xFFF5FDFF), Color(0xFFD9FAFF), Color(0xFF80DFFF), Color(0xFF00BCFF)
+                    )))
+                    .padding(10.dp)
+            ) {
+                LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    if (groups.isEmpty()) {
+                        item { Text(if (query.isBlank()) "暂无歌曲" else "没有匹配的歌曲") }
+                    }
+                    groups.forEach { (label, tracks) ->
+                        if (label.isNotEmpty()) {
+                            item(key = "group:$label", contentType = "heading") {
+                                Text("$label · ${tracks.size}", color = Color(0xFF20204B),
+                                    modifier = Modifier.padding(vertical = 8.dp))
+                            }
                         }
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
+                        items(tracks, key = { it.path }, contentType = { "song" }) { music ->
+                            Box(
+                                Modifier.fillMaxWidth().padding(vertical = 3.dp).height(50.dp)
+                                    .background(Color(0xFF00BCFF))
+                                    .clickable(interactionSource = null, indication = null,
+                                        role = androidx.compose.ui.semantics.Role.Button) {
+                                        // Visible positions change with grouping and search.
+                                        playMusicAt(MusicLibrary.musicList.indexOfFirst { it.path == music.path })
+                                    }.padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(music.name, color = Color.White, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = { panelOpen = !panelOpen },
+                    modifier = Modifier.align(Alignment.End),
+                    colors = buttonColors(Color(0xFF20204B), contentColor = Color.White)
                 ) {
-                    Text(
-                        text = music.name,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    Text(if (panelOpen) "收起" else if (query.isNotBlank()) "搜索中" else "分类",
+                        maxLines = 1)
+                }
+            }
+            AnimatedVisibility(visible = panelOpen) {
+                Column(Modifier.width(panelWidth).fillMaxHeight().background(Color(0xFF20204B))
+                    .padding(10.dp)) {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                        items(SongGrouping.entries) { option ->
+                            Text(option.label, color = Color.White,
+                                modifier = Modifier.fillMaxWidth()
+                                    .background(if (grouping == option) Color(0xFF007DA8) else Color.Transparent)
+                                    .clickable {
+                                        grouping = option
+                                        resetScroll()
+                                    }.padding(12.dp))
+                        }
+                    }
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it; resetScroll() },
+                        modifier = Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(4.dp)),
+                        placeholder = { Text("搜索曲名") },
+                        singleLine = true,
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                Text("×", Modifier.clickable { query = ""; resetScroll() }.padding(10.dp))
+                            }
+                        }
                     )
                 }
             }
         }
     }
 }
-
 
 fun formatTime(seconds: Long): String {
     val minutes = seconds / 60
