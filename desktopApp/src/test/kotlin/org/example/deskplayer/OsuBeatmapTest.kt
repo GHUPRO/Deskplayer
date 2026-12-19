@@ -80,29 +80,6 @@ class OsuBeatmapTest {
     }
 
     @Test
-    fun pauseRampHandlesPartialWritesAndResume() {
-        val ramp = PauseRamp()
-        val bytes = 44100 * 120 / 1000 * 4
-        val pcm = ByteArray(bytes) { byteArrayOf(0, 64, 0, -64)[it % 4] }
-        val output = ByteArray(bytes)
-        assertTrue(ramp.full)
-        assertEquals(bytes, ramp.render(pcm, 0, output, bytes, true))
-        ramp.advance(bytes / 2, true)
-        assertTrue(!ramp.silent)
-        assertTrue(output.copyOfRange(bytes / 2 - 4, bytes / 2)
-            .contentEquals(byteArrayOf(0, 32, 0, -32)))
-        assertEquals(bytes / 2, ramp.render(pcm, 0, output, bytes, true))
-        assertTrue(output.copyOfRange(bytes / 2 - 4, bytes / 2).all { it == 0.toByte() })
-        ramp.advance(bytes / 2, true)
-        assertTrue(ramp.silent)
-        assertEquals(0, ramp.render(pcm, 0, output, bytes, true))
-        ramp.render(pcm, 0, output, bytes, false)
-        ramp.advance(bytes, false)
-        assertTrue(ramp.full)
-        assertTrue(output.takeLast(4) == pcm.takeLast(4))
-    }
-
-    @Test
     fun rotationBoostFollowsOnlyBeatsInsideKiai() {
         val map = OsuBeatmap("", "", "song.wav", null,
             listOf(OsuTimingPoint(0.0, 500.0), OsuTimingPoint(2000.0, 200.0)),

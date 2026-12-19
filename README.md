@@ -1,5 +1,26 @@
 # DeskPlayer
 
+## BASS 桌面实验分支
+
+基于 [feature/osu-lazer-sync](https://github.com/GHUPRO/Deskplayer/tree/feature/osu-lazer-sync) 的 90f5c68。当前实验只面向 Windows x64 和 Linux x64。切回原分支即可对比 JavaCV 版本，曲库结构不变。
+
+首次运行请在仓库根目录执行以下命令。
+
+```powershell
+git switch feature/bass-audio-engine
+.\gradlew.bat :desktopApp:installBass
+.\gradlew.bat :desktopApp:test :desktopApp:run
+```
+
+Linux 使用 `./gradlew`。安装任务从 [Un4seen](https://www.un4seen.com/bass.html) 下载 BASS、BASSmix、BASSFLAC 和 BASSOPUS，按构建脚本中的 SHA-256 核对原生库，存入用户目录 `.deskplayer/bass`。如无法联网，可预先把官网下载的四个 ZIP 放到该目录。Windows 文件名为 `bass24.zip`、`bassmix24.zip`、`bassflac24.zip`、`bassopus24.zip`，Linux 文件名在扩展名前加 `-linux`。如上游更新导致摘要变化，请先核对版本和文件来源。EXE 未内置这些库，换电脑需要单独部署。
+
+### 验证方法
+
+- 运行 `:desktopApp:test` 前先完成安装。原生集成测试使用 BASS 无声设备，没有安装核心库时会跳过。测试生成 48 kHz 单声道 WAV，验证播放位置、频谱、RMS、暂停、定位、恢复和自然结束，并用静音音轨验证打击音效与音乐分析相互独立。
+- 在同一输出设备上对比两分支的相同曲目，检查暂停淡出、拖动后重拍、Kiai、随机及单曲循环。新版本使用 BASS 原生 FFT，保留 200 频段和原有射线映射。音效预排 180 ms，切换音效开关或音量可能对已排入的短音效延迟生效。
+- 测试 MP3、WAV、Ogg Vorbis、FLAC 和 Opus。AAC / M4A 仍依赖平台解码能力。播放失败时顶部会显示错误。此分支不包含 FFmpeg 回退。
+- [第三方声明](THIRD_PARTY_NOTICES.md) 中列出原生库与音效来源。
+
 ![License](https://img.shields.io/badge/Source%20Code-MIT-green)
 ![Kotlin](https://img.shields.io/badge/Kotlin-JVM-7F52FF)
 ![Compose](https://img.shields.io/badge/UI-Compose%20Multiplatform-blue)
@@ -86,8 +107,7 @@ DeskPlayer 是一个基于 Kotlin 和 Compose Multiplatform 开发的音乐播�
 | Kotlin/JVM | 核心程序逻辑 |
 | Kotlin Multiplatform | 跨平台开发基础 |
 | Compose Multiplatform | 界面及动画渲染 |
-| JavaCV / FFmpeg | 音频解码 |
-| Java Sound | PCM 音频输出 |
+| BASS / BASSmix + JNA | 音频解码、输出、频谱和混音 |
 | Jaudiotagger | 音乐元数据读取 |
 | FFT | 实时音频分析 |
 | Realm Kotlin | osu!lazer 数据库读取（扩展分支） |
@@ -103,10 +123,11 @@ git clone https://github.com/GHUPRO/Deskplayer.git
 cd Deskplayer
 ```
 
-根据需要切换分支，例如体验 osu! 扩展功能：
+切换至桌面实验分支并安装音频库：
 
 ```powershell
-git checkout feature/osu-lazer-sync
+git checkout feature/bass-audio-engine
+.\gradlew.bat :desktopApp:installBass
 ```
 
 运行桌面应用：
@@ -125,7 +146,7 @@ git checkout feature/osu-lazer-sync
 
 ## osu!lazer 曲库同步
 
-该功能仅在 feature/osu-lazer-sync 分支提供。
+本分支继承 feature/osu-lazer-sync 的曲库导入功能。
 
 关闭 osu!lazer 后，启动 DeskPlayer，点击顶部 osu! Sync 按钮，选择包含 `client.realm` 和 `files/` 的数据目录。
 
@@ -213,8 +234,7 @@ Copyright © ppy and respective contributors.
 - [Kotlin](https://github.com/JetBrains/kotlin)
 - [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)
 - [Kotlin Coroutines](https://github.com/Kotlin/kotlinx.coroutines)
-- [JavaCV](https://github.com/bytedeco/javacv)
-- [FFmpeg](https://ffmpeg.org/)
+- [BASS / BASSmix](https://www.un4seen.com/bass.html)
 - [Jaudiotagger](https://www.jthink.net/jaudiotagger/)
 - [Realm Kotlin](https://github.com/realm/realm-kotlin)
 

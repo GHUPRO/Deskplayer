@@ -273,7 +273,7 @@ fun CtList(syncState: OsuSyncUiState, scope: kotlinx.coroutines.CoroutineScope) 
             Text(if (syncing) "Sync..." else "osu! Sync")
         }
         LogoVolumeButton()
-        Text(status, color = Color.White, modifier = Modifier.weight(1f).padding(4.dp), maxLines = 2)
+        Text(AudioPlayer.playbackError.value.ifBlank { status }, color = Color.White, modifier = Modifier.weight(1f).padding(4.dp), maxLines = 2)
     }
 }
 

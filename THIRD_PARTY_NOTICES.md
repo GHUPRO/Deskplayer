@@ -13,12 +13,12 @@ DeskPlayer 自身源代码采用根目录 [MIT License](./LICENSE) 授权，但�
 | [Kotlin](https://github.com/JetBrains/kotlin) | Kotlin/JVM、共享模块 | Apache-2.0 |
 | [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) | UI、动画 | Apache-2.0 |
 | [Kotlin Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务 | Apache-2.0 |
-| [JavaCV](https://github.com/bytedeco/javacv) 1.5.14 | 音频解码接口 | 多许可证，含 Apache-2.0；以上游发行文件为准 |
-| [FFmpeg / JavaCPP Presets](https://github.com/bytedeco/javacpp-presets/tree/master/ffmpeg) 8.1.2-1.5.14 | 音频解码 | LGPL/GPL 取决于实际二进制构建；当前声明为非 -gpl 的 ffmpeg-platform，最终许可须核对实际产物 |
+| [JNA](https://github.com/java-native-access/jna) 5.17.0 | JVM 原生接口 | Apache-2.0 或 LGPL-2.1+，见上游发行文件 |
+| [BASS、BASSmix、BASSFLAC、BASSOPUS](https://www.un4seen.com/bass.html) | 播放、混音、音频分析和格式扩展 | Un4seen Developments 及各组件作者，按各官方包所附许可使用，独立安装 |
 | [Jaudiotagger](https://central.sonatype.com/artifact/net.jthink/jaudiotagger/3.0.1) 3.0.1 | 音乐元数据及封面 | LGPL；以所分发版本许可证为准 |
 | [AndroidX](https://github.com/androidx/androidx) / Compose 相关组件 | UI、生命周期等 | Apache-2.0；以实际分发组件为准 |
 
-Java Sound 为 Java 平台 API，随实际运行时提供。具体 JDK、Skiko 以及其他传递依赖的许可证和声明须根据实际打包产物核对。
+BASS 组件不适用本项目的 MIT 许可证。请在部署或分发前核对 [BASS 许可](https://www.un4seen.com/bass.html#license) 和各组件的随附条款。具体 JDK、Skiko 以及其他传递依赖的许可证和声明须根据实际打包产物核对。
 
 | 扩展分支额外依赖 | 用途 | 上游许可信息 |
 | --- | --- | --- |
