@@ -17,6 +17,7 @@ dependencies {
     implementation("io.realm.kotlin:cinterop-jvm:3.0.0")
     testImplementation(libs.kotlin.testJunit)
     implementation("net.java.dev.jna:jna:5.17.0")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.81")
 
     implementation(project(":shared"))
 

@@ -1,8 +1,32 @@
 # DeskPlayer
 
+## 桌面与 Android 局域网同步
+
+本分支同时开发两个客户端。桌面端沿用原来的本地曲库与 osu!lazer 导入，Android 只接收电脑曲库，无需手机存储权限。手机采用双向横屏，顶部提供列表、同步和音效。前台保留四层频谱、圆球、Kiai 侧光和节拍加速，后台与熄屏停止绘制及 FFT/RMS 采样，音乐和已开启的节拍音效继续播放。桌面最小化时也暂停视觉分析。
+
+### 同步步骤
+
+1. 将手机和电脑接入同一可信局域网。桌面端点击顶部「同步」，程序重新扫描 Music 文件夹，显示私有 IPv4 地址及临时配对码。
+2. 在手机「同步」输入电脑地址和 12 位配对码。两端六位核对码一致后，在电脑上允许发送。若连接失败，请检查是否启用了无线客户端隔离，并检查电脑的专用网络防火墙是否允许 DeskPlayer 监听 TCP 39428。
+3. 手机显示新增、更新、删除数量及预计传输量。确认后按桌面快照更新手机曲库，保持同步页在前台直至完成。电脑移除的歌曲会在下次确认同步后从应用中移除，包括桌面曲库为空的情况。手机操作不会删除电脑文件。连接另一台电脑也会按新电脑的完整曲库替换。
+4. 同步为手动单向镜像，不常驻监听。每次仅接受一个连接，等待连接 5 分钟，确认超时 2 分钟。使用 TLS 和临时证书指纹配对，按 SHA-256 复用音频、谱面、封面文件。数据校验完成后原子替换清单，再清理无引用的文件。中途断开可重新发起同步。
+
+### Android 构建
+
+使用 Android Studio 打开仓库下的 `androidApp` 目录，保留相邻的 desktopApp。Android 独立使用 Gradle 8.10.2、JDK 17 和 Android SDK 35，支持 Android 8.0 及以上的 arm64-v8a、armeabi-v7a、x86_64。根工程仍独立构建桌面端。两端直接共用 PlayerUi、OSUui、AudioPlayer、AudioAnalyzer、OsuBeatmap 和 LanSync 源文件。
+
+```powershell
+cd androidApp
+.\gradlew.bat assembleDebug
+```
+
+首次构建会从 Un4seen 下载并校验 Android 原生库。离线时将 bass24-android.zip、bassmix24-android.zip、bassflac24-android.zip、bassopus24-android.zip 放入 Gradle 用户目录下的 deskplayer-bass 文件夹。若官方包变更，请核验后再更新构建脚本中的摘要。调试包位于 `androidApp/build/outputs/apk/debug/`。
+
+桌面端 `LanSyncTest` 使用 TLS 回环连接，覆盖增量、重复、空库、纯删除、配对错误、拒绝确认、断线和校验失败。真机测试应另行检查无线连接、锁屏控制、蓝牙输出、变速谱面和来电暂停。
+
 ## BASS 桌面实验分支
 
-基于 [feature/osu-lazer-sync](https://github.com/GHUPRO/Deskplayer/tree/feature/osu-lazer-sync) 的 90f5c68。当前实验只面向 Windows x64 和 Linux x64。切回原分支即可对比 JavaCV 版本，曲库结构不变。
+基于 [feature/osu-lazer-sync](https://github.com/GHUPRO/Deskplayer/tree/feature/osu-lazer-sync) 的 90f5c68。桌面端支持 Windows x64 和 Linux x64。切回原分支即可对比 JavaCV 版本，曲库结构不变。
 
 首次运行请在仓库根目录执行以下命令。
 

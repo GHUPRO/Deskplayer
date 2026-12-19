@@ -5,10 +5,10 @@ import org.example.deskplayer.PlayerState.currentPlayMode
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
-import javax.swing.SwingUtilities
+
 
 object AudioPlayer {
-    private class Session(val path: String, val osuMap: OsuBeatmap?) {
+    private class Session(val file: File, val osuMap: OsuBeatmap?) {
         @Volatile var paused = false
         @Volatile var durationUs = 0L
         // Accessed under lock; commands only target a live device.
@@ -74,10 +74,13 @@ object AudioPlayer {
         }
     }
 
+    @Volatile var visualsEnabled = true
+
     fun play(path: String) {
+        if (!PlayerPlatform.preparePlayback()) return
         val map = MusicLibrary.musicList.firstOrNull { it.path == path }?.osuBeatmap
             ?.takeIf { it.timing.isNotEmpty() }
-        val session = Session(path, map)
+        val session = Session(PlayerPlatform.audioFile(path), map)
         synchronized(lock) {
             pauseRequested.value = false
             playbackError.value = ""
@@ -97,7 +100,7 @@ object AudioPlayer {
         if (active !== session) return
         var completed = false
         try {
-            val file = File(session.path)
+            val file = session.file
             require(file.isFile) { "找不到文件 ${file.name}" }
             AudioAnalyzer.reset()
             val device = engine ?: BassEngine().also { engine = it }
@@ -151,7 +154,8 @@ object AudioPlayer {
                     }
                     val now = track.positionUs()
                     track.schedule(now, logoSoundOn, logoGain)
-                    val frame = track.analyze()
+                    val visual = visualsEnabled
+                    val frame = if (visual) track.analyze() else null
                     publish(session) {
                         updatePosition(session, now)
                         if (frame != null) {
@@ -159,7 +163,7 @@ object AudioPlayer {
                             audioRms.value = frame.rms
                             if (session.osuMap == null) beatStrength.value = frame.beatStrength
                         }
-                        session.osuMap?.let { map ->
+                        if (visual) session.osuMap?.let { map ->
                             val ms = now / 1000.0
                             rotationBoost.value = map.rotationBoostAt(ms)
                             sideFlash.value = map.sideFlashAt(ms)
@@ -167,7 +171,7 @@ object AudioPlayer {
                             logoFlash.value = if (logoSoundOn) map.menuFlashAt(ms) else 0f
                         }
                     }
-                    Thread.sleep(10)
+                    Thread.sleep(if (visual || pausing) 10 else 40)
                 }
             }
         } catch (e: Throwable) {
@@ -190,7 +194,7 @@ object AudioPlayer {
 
         if (completed) {
             // Playlist operations belong to the UI thread, not the decoder thread.
-            SwingUtilities.invokeLater {
+            PlayerPlatform.onMain {
                 synchronized(lock) {
                     if (active === session && !session.paused && session.seek.get() < 0L) {
                         when (currentPlayMode) {

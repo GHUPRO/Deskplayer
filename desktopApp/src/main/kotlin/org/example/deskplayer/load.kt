@@ -43,6 +43,7 @@ object MusicLibrary {
         }
 
         val files = musicFolder.walkTopDown()
+            .onFail { _, error -> throw error }
             .filter { it.isFile }
             .filter { it.extension.lowercase() in extensions }
 

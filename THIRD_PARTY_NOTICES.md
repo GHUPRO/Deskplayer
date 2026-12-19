@@ -39,6 +39,11 @@ Copyright ppy and respective contributors.
 
 本地声明及许可证全文：[NOTICE.txt](desktopApp/src/main/resources/beat-samples/NOTICE.txt)、[LICENSE-CC-BY-NC-4.0.txt](desktopApp/src/main/resources/beat-samples/LICENSE-CC-BY-NC-4.0.txt)。
 
+## 双端同步及 Android
+
+- [Bouncy Castle](https://www.bouncycastle.org/) bcpkix-jdk18on 1.81 用于生成桌面端临时 TLS 证书，见[上游声明](https://www.bouncycastle.org/licence.html)。
+- Android 使用 AndroidX Activity、Compose 以及 Kotlin 协程。Android BASS、BASSmix、BASSFLAC、BASSOPUS 的 Java 接口及原生库按构建脚本从上游包提取，APK 资产目录包含上游随附说明。发布前请核对各组件授权范围。
+
 ## 发行说明
 
 本文件为主要依赖及资源的来源索引，并非完整的二进制发行许可证清单。发布 EXE 或未来 APK 前，须检查实际打包的直接及传递依赖、原生库与运行时，附带所需的许可证正文和版权声明，并满足适用的源码提供、重新链接等义务。

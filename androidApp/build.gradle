@@ -1,0 +1,81 @@
+plugins {
+    id "com.android.application" version "8.7.3"
+    id "org.jetbrains.kotlin.multiplatform" version "2.1.21" apply false
+    id "org.jetbrains.kotlin.plugin.compose" version "2.1.21"
+}
+apply plugin: "org.jetbrains.kotlin.android"
+
+android {
+    namespace 'org.example.deskplayer'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'org.example.deskplayer'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+    }
+    buildFeatures { compose true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = '17' }
+    sourceSets.main {
+        java.srcDirs += ['build/generated/player', 'build/generated/bass/java']
+        jniLibs.srcDirs += ['build/generated/bass/libs']
+        assets.srcDirs += ['../desktopApp/src/main/resources/beat-samples', 'build/generated/bass/notices']
+    }
+    packaging { jniLibs.useLegacyPackaging = true }
+}
+
+dependencies {
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.material:material:1.8.2'
+    implementation 'androidx.compose.foundation:foundation:1.8.2'
+    implementation 'androidx.compose.ui:ui:1.8.2'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.0'
+}
+
+tasks.register('sharedPlayer', Sync) {
+    from '../desktopApp/src/main/kotlin/org/example/deskplayer'
+    include 'PlayerUi.kt', 'OSUui.kt', 'audioPlayer.kt', 'audioAnalyzer.kt', 'OsuBeatmap.kt', 'LanSync.kt'
+    into 'build/generated/player'
+}
+
+def hashes = [
+    bass:'236c9017728a910dfe74e79d36d98ad6784f3558c21e8812cfcbafe9bd0fef41',
+    bassflac:'59c62fd60185450e157e727910be2460a0f66dedd2d6ea1bb3f1c80657dd0da8',
+    bassmix:'7bf01ac63c7fbf7d9865ddc7e4ddfb11fa324179bb7baebdf0bdb9ba87410b5c',
+    bassopus:'3f0eb4898662403f46eea81aec1c08e81824b33e470ad89c482dd618b101cbd1'
+]
+tasks.register('installAndroidBass') {
+    inputs.properties(hashes)
+    outputs.dir 'build/generated/bass'
+    doLast {
+        def cache = new File(gradle.gradleUserHomeDir, 'deskplayer-bass')
+        cache.mkdirs()
+        hashes.each { name, expected ->
+            def zip = new File(cache, name+'24-android.zip')
+            if (!zip.isFile()) {
+                def url = new URL('https://www.un4seen.com/files/' + zip.name)
+                def download = url.openConnection()
+                download.connectTimeout = 15000
+                download.readTimeout = 60000
+                download.inputStream.withCloseable { stream -> zip.bytes = stream.bytes }
+            }
+            if (java.security.MessageDigest.getInstance('SHA-256').digest(zip.bytes).encodeHex().toString() != expected)
+                throw new GradleException("Verify upstream archive before updating hash: $zip")
+            copy {
+                from zipTree(zip)
+                include '*.txt'
+                into 'build/generated/bass/notices'
+            }
+            copy {
+                from zipTree(zip)
+                include 'libs/**/*.so', 'java/**/*.java'
+                into 'build/generated/bass'
+            }
+        }
+    }
+}
+preBuild.dependsOn 'sharedPlayer', 'installAndroidBass'
