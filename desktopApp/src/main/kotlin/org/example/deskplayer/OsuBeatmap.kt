@@ -30,10 +30,28 @@ data class OsuBeatmap(
     // Alternating start/end times, including inherited control points.
     val kiaiTransitions: List<Double> = emptyList()
 ) {
-    fun sideFlashAt(positionMs: Double): Float {
-        if (!positionMs.isFinite() || kiaiTransitions.isEmpty()) return 0f
+    private fun kiaiIndexAt(positionMs: Double): Int {
+        if (!positionMs.isFinite() || kiaiTransitions.isEmpty()) return -1
         val hit = kiaiTransitions.binarySearch(positionMs)
-        val index = if (hit >= 0) hit else -hit - 2
+        return if (hit >= 0) hit else -hit - 2
+    }
+
+    fun rotationBoostAt(positionMs: Double): Float {
+        val index = kiaiIndexAt(positionMs)
+        if (index < 0 || index % 2 != 0) return 0f
+        val hit = timing.binarySearch { it.offsetMs.compareTo(positionMs) }
+        val point = timing.getOrNull(if (hit >= 0) hit else -hit - 2) ?: return 0f
+        val age = (positionMs - point.offsetMs) % point.beatLengthMs
+        // An inherited Kiai marker between beats must not create a new beat.
+        if (positionMs - age < kiaiTransitions[index]) return 0f
+        val span = minOf(180.0, point.beatLengthMs * 0.6)
+        if (age >= span) return 0f
+        val t = age / span
+        return (1.0 - t * t * (3.0 - 2.0 * t)).toFloat()
+    }
+
+    fun sideFlashAt(positionMs: Double): Float {
+        val index = kiaiIndexAt(positionMs)
         if (index < 0) return 0f
         val active = index % 2 == 0
         val time = if (active) positionMs else kiaiTransitions[index]

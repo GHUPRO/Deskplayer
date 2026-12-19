@@ -101,4 +101,29 @@ class OsuBeatmapTest {
         assertTrue(ramp.full)
         assertTrue(output.takeLast(4) == pcm.takeLast(4))
     }
+
+    @Test
+    fun rotationBoostFollowsOnlyBeatsInsideKiai() {
+        val map = OsuBeatmap("", "", "song.wav", null,
+            listOf(OsuTimingPoint(0.0, 500.0), OsuTimingPoint(2000.0, 200.0)),
+            listOf(475.0, 2050.0, 2200.0))
+        assertEquals(0f, map.rotationBoostAt(490.0))
+        assertEquals(1f, map.rotationBoostAt(500.0))
+        assertEquals(0.5f, map.rotationBoostAt(590.0))
+        assertEquals(0f, map.rotationBoostAt(680.0))
+        assertEquals(1f, map.rotationBoostAt(1000.0))
+        assertEquals(1f, map.rotationBoostAt(2000.0))
+        assertEquals(0f, map.rotationBoostAt(2050.0))
+        assertEquals(0.5f, map.rotationBoostAt(2260.0))
+        assertEquals(0f, map.rotationBoostAt(2320.0))
+    }
+
+    @Test
+    fun ringKeepsItsAngleWhenBoostEnds() {
+        val step = advanceRingAngle(0f, 0.02f, 0f)
+        assertEquals((2 * Math.PI / 32 * 1.5 * 0.02).toFloat(), step, 1e-6f)
+        val peak = advanceRingAngle(0f, 0.02f, 1f)
+        assertEquals(step * 2.5f, peak, 1e-6f)
+        assertEquals(peak + step, advanceRingAngle(peak, 0.02f, 0f), 1e-6f)
+    }
 }

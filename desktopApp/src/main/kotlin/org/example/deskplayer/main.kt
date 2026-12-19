@@ -152,6 +152,7 @@ private class VisualFrame(
     val amplitudes: FloatArray = FloatArray(200),
     val rms: Float = 0f,
     val beat: Float = 0f,
+    val rotationBoost: Float = 0f,
     val sideFlash: Float = 0f,
     val flash: Float = 0f
 )
@@ -170,6 +171,7 @@ private fun PlayerVisual(listState: LazyListState) {
             AudioPlayer.spectrum.value,
             AudioPlayer.audioRms.value,
             AudioPlayer.beatStrength.value,
+            AudioPlayer.rotationBoost.value,
             AudioPlayer.sideFlash.value,
             AudioPlayer.logoFlash.value
         )
@@ -185,6 +187,7 @@ private fun PlayerVisual(listState: LazyListState) {
         isPlaying = playing,
         renderActive = renderActive,
         soundEnabled = AudioPlayer.logoSoundEnabled.value,
+        rotationBoost = frame.rotationBoost,
         sideFlash = frame.sideFlash,
         paused = AudioPlayer.pauseRequested.value,
         flashStrength = if (playing && AudioPlayer.hasOsuTiming.value) frame.flash else 0f,

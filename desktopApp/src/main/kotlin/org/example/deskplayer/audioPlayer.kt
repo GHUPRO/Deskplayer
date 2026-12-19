@@ -68,6 +68,7 @@ object AudioPlayer {
     val beatStrength = mutableStateOf(0f)
     val logoSoundEnabled = mutableStateOf(false)
     val hasOsuTiming = mutableStateOf(false)
+    val rotationBoost = mutableStateOf(0f)
     val sideFlash = mutableStateOf(0f)
     val pauseRequested = mutableStateOf(false)
     val logoFlash = mutableStateOf(0f)
@@ -93,6 +94,7 @@ object AudioPlayer {
     private val outputFormat = AudioFormat(44100f, 16, 2, true, false)
 
     private fun resetVisual() {
+        rotationBoost.value = 0f
         sideFlash.value = 0f
         spectrum.value = FloatArray(200)
         audioRms.value = 0f
@@ -273,6 +275,7 @@ object AudioPlayer {
                                     (44100 * 4)).coerceAtLeast(0.0)
                                 session.osuMap?.let { map ->
                                     val audibleMs = audibleUs / 1000.0
+                                    rotationBoost.value = map.rotationBoostAt(audibleMs)
                                     sideFlash.value = map.sideFlashAt(audibleMs)
                                     beatStrength.value = map.pulseAt(audibleMs)
                                     logoFlash.value = if (logoSoundOn) map.menuFlashAt(audibleMs) else 0f

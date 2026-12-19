@@ -43,6 +43,12 @@ private val OsuPurple = Color(0xFFFFFFFF)
 // Shared by the logo and ray ring so their edges remain aligned.
 private const val LOGO_BEAT_SCALE = 0.25f
 
+internal fun advanceRingAngle(angle: Float, dt: Float, boost: Float): Float {
+    val turn = 2f * PI.toFloat()
+    val baseSpeed = turn / 32f * 1.5f
+    return (angle + dt * baseSpeed * (1f + 1.5f * boost)) % turn
+}
+
 // 主入口
 @Composable
 fun OsuMenuVisual(
@@ -53,6 +59,7 @@ fun OsuMenuVisual(
     isPlaying: Boolean = true,
     renderActive: Boolean = true,
     soundEnabled: Boolean = false,
+    rotationBoost: Float = 0f,
     sideFlash: Float = 0f,
     paused: Boolean = false,
     flashStrength: Float = 0f,
@@ -60,13 +67,16 @@ fun OsuMenuVisual(
 ) {
     // A single animation clock, retained across pause/resume.
     val elapsed = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val ringAngle = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val latestBoost = rememberUpdatedState(rotationBoost)
     LaunchedEffect(isPlaying, renderActive) {
         if (!isPlaying || !renderActive) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
-            elapsed.floatValue = (elapsed.floatValue +
-                ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)) % 288f
+            val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            elapsed.floatValue = (elapsed.floatValue + dt) % 288f
+            ringAngle.floatValue = advanceRingAngle(ringAngle.floatValue, dt, latestBoost.value)
             last = now
         }
     }
@@ -117,7 +127,7 @@ fun OsuMenuVisual(
             amplitudes = amplitudes,
             rms = rms * intensity,
             beatStrength = beatPulse * intensity,
-            elapsed = elapsed,
+            ringAngle = ringAngle,
             intensity = intensity,
             renderActive = renderActive,
             modifier = Modifier.fillMaxSize()
@@ -219,7 +229,7 @@ private fun SpectrumLayer(
     amplitudes: FloatArray,
     rms: Float,
     beatStrength: Float,
-    elapsed: androidx.compose.runtime.FloatState,
+    ringAngle: androidx.compose.runtime.FloatState,
     intensity: Float,
     renderActive: Boolean,
     modifier: Modifier = Modifier
@@ -277,7 +287,7 @@ private fun SpectrumLayer(
         // Suppress the broad spectral floor; retain peaks without normalizing them
         // to the maximum. Loud passages can still extend beyond the viewport.
         val floor = sorted[RAY_COUNT / 2] * 0.90f + RAY_DEAD_ZONE
-        val rotation = elapsed.floatValue * (2f * PI.toFloat() / 32f)
+        val rotation = ringAngle.floatValue
         val c = cos(rotation)
         val s = sin(rotation)
         // Leave a visible gap between bars even in a small window.
