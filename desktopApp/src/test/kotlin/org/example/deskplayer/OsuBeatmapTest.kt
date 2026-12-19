@@ -109,13 +109,14 @@ class OsuBeatmapTest {
             listOf(475.0, 2050.0, 2200.0))
         assertEquals(0f, map.rotationBoostAt(490.0))
         assertEquals(1f, map.rotationBoostAt(500.0))
-        assertEquals(0.5f, map.rotationBoostAt(590.0))
-        assertEquals(0f, map.rotationBoostAt(680.0))
+        assertEquals(0.5f, map.rotationBoostAt(680.0))
+        assertEquals(0f, map.rotationBoostAt(860.0))
         assertEquals(1f, map.rotationBoostAt(1000.0))
         assertEquals(1f, map.rotationBoostAt(2000.0))
         assertEquals(0f, map.rotationBoostAt(2050.0))
-        assertEquals(0.5f, map.rotationBoostAt(2260.0))
-        assertEquals(0f, map.rotationBoostAt(2320.0))
+        assertEquals(0.5f, map.rotationBoostAt(2380.0))
+        assertTrue(map.rotationBoostAt(2399.0) > 0f)
+        assertEquals(1f, map.rotationBoostAt(2400.0))
     }
 
     @Test

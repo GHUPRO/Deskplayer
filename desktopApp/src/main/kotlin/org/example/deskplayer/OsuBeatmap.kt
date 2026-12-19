@@ -44,7 +44,7 @@ data class OsuBeatmap(
         val age = (positionMs - point.offsetMs) % point.beatLengthMs
         // An inherited Kiai marker between beats must not create a new beat.
         if (positionMs - age < kiaiTransitions[index]) return 0f
-        val span = minOf(180.0, point.beatLengthMs * 0.6)
+        val span = 360.0
         if (age >= span) return 0f
         val t = age / span
         return (1.0 - t * t * (3.0 - 2.0 * t)).toFloat()
