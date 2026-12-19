@@ -1,5 +1,9 @@
 package org.example.deskplayer
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -130,7 +134,8 @@ fun main() = application {
                         PlayerBar(showButton,showTime)
                     }
                 }
-                if (PlayerState.SongListShown){
+                val listShown = PlayerState.SongListShown
+                AnimatedVisibility(visible = listShown, enter = fadeIn(), exit = fadeOut()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -139,7 +144,9 @@ fun main() = application {
                                 PlayerState.SongListShown = false
                             }
                     )
-                    SongList(listState, libraryView)
+                }
+                LibraryPanel(visible = listShown) {
+                    SongList(listState, libraryView, listShown)
                 }
             }
         }
@@ -393,7 +400,30 @@ private fun songGroups(
 }
 
 @Composable
-private fun SongList(listState: LazyListState, view: LibraryViewState) {
+private fun LibraryPanel(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+        exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut()
+    ) { content() }
+}
+
+// LazyColumn counts each non-empty group heading as a separate row.
+private fun songRowIndex(groups: Map<String, List<MusicFile>>, path: String): Int {
+    if (path.isEmpty()) return -1
+    var row = 0
+    for ((label, tracks) in groups) {
+        if (label.isNotEmpty()) row++
+        val index = tracks.indexOfFirst { it.path == path }
+        if (index >= 0) return row + index
+        row += tracks.size
+    }
+    return -1
+}
+
+@Composable
+private fun SongList(listState: LazyListState, view: LibraryViewState, shown: Boolean) {
+    val currentPath = AudioPlayer.currentPath.value
     var panelOpen by remember { mutableStateOf(false) }
     val grouping = view.grouping
     val descending = grouping in view.descending
@@ -406,7 +436,18 @@ private fun SongList(listState: LazyListState, view: LibraryViewState) {
     fun resetScroll() {
         scope.launch { listState.scrollToItem(0) }
     }
-    BoxWithConstraints(Modifier.fillMaxHeight().fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxHeight()) {
+        // Locate only on open or initial library load. Playback changes update the
+        // highlight without pulling the user away from a search or manual scroll.
+        val centerOffset = with(LocalDensity.current) {
+            ((maxHeight - 20.dp - 48.dp - 56.dp) / 2).roundToPx().coerceAtLeast(0)
+        }
+        LaunchedEffect(shown, songs.isNotEmpty()) {
+            if (shown) {
+                val row = songRowIndex(groups, currentPath)
+                if (row >= 0) listState.scrollToItem(row, -centerOffset)
+            }
+        }
         val listWidth = maxWidth * 0.4f
         val panelWidth = minOf(240.dp, maxWidth * 0.55f)
         Row(Modifier.fillMaxHeight()) {
@@ -431,7 +472,7 @@ private fun SongList(listState: LazyListState, view: LibraryViewState) {
                         items(tracks, key = { it.path }, contentType = { "song" }) { music ->
                             Box(
                                 Modifier.fillMaxWidth().padding(vertical = 3.dp).height(50.dp)
-                                    .background(Color(0xFF00BCFF))
+                                    .background(if (music.path == currentPath) Color(0xFF005B89) else Color(0xFF00BCFF))
                                     .clickable(interactionSource = null, indication = null,
                                         role = androidx.compose.ui.semantics.Role.Button) {
                                         // Visible positions change with grouping and search.
@@ -454,7 +495,7 @@ private fun SongList(listState: LazyListState, view: LibraryViewState) {
                         maxLines = 1)
                 }
             }
-            AnimatedVisibility(visible = panelOpen) {
+            LibraryPanel(visible = panelOpen) {
                 Column(Modifier.width(panelWidth).fillMaxHeight().background(Color(0xFF20204B))
                     .padding(10.dp)) {
                     LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
