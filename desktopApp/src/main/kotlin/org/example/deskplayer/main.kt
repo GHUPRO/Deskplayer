@@ -101,6 +101,7 @@ fun main() = application {
         val syncState = remember { OsuSyncUiState() }
         val syncScope = rememberCoroutineScope()
         val listState = rememberLazyListState()
+        val libraryView = remember { LibraryViewState() }
         LaunchedEffect(Unit) {
             syncState.syncing.value = true
             try {
@@ -138,7 +139,7 @@ fun main() = application {
                                 PlayerState.SongListShown = false
                             }
                     )
-                    SongList(listState)
+                    SongList(listState, libraryView)
                 }
             }
         }
@@ -330,13 +331,26 @@ fun changeSongListShown(){
     PlayerState.SongListShown = !PlayerState.SongListShown
 }
 private enum class SongGrouping(val label: String) {
-    ALL("全部歌曲"), ARTIST("艺术家"), INITIAL("曲名首字符"), BPM("BPM"), ORIGIN("导入来源")
+    ALL("全部歌曲"), ARTIST("艺术家"), INITIAL("曲名"), BPM("BPM"), ORIGIN("导入来源")
 }
+
+// Keep the user's selection alive while the list is outside composition.
+private class LibraryViewState {
+    var grouping by mutableStateOf(SongGrouping.ALL)
+    var descending by mutableStateOf(emptySet<SongGrouping>())
+
+    fun select(option: SongGrouping, reverse: Boolean? = null) {
+        grouping = option
+        if (reverse != null) descending = if (reverse) descending + option else descending - option
+    }
+}
+
+private fun MusicFile.bpm() = osuBeatmap?.timing?.firstOrNull()?.let { 60000.0 / it.beatLengthMs }
 
 private fun MusicFile.songTitle() = osuBeatmap?.title?.takeIf { it.isNotBlank() } ?: name
 
 private fun songGroups(
-    songs: List<MusicFile>, grouping: SongGrouping, query: String
+    songs: List<MusicFile>, grouping: SongGrouping, query: String, descending: Boolean = false
 ): Map<String, List<MusicFile>> {
     val term = query.trim()
     val matches = if (term.isEmpty()) songs else songs.filter {
@@ -344,13 +358,24 @@ private fun songGroups(
     }
     if (matches.isEmpty()) return emptyMap()
     if (grouping == SongGrouping.ALL) return mapOf("" to matches)
-    return matches.groupBy { song ->
+    val ordered = when (grouping) {
+        SongGrouping.BPM -> {
+            val order = if (descending) reverseOrder<Double>() else naturalOrder<Double>()
+            matches.sortedWith(compareBy(nullsLast(order)) { it.bpm() })
+        }
+        SongGrouping.INITIAL -> {
+            val order = compareBy<MusicFile> { it.songTitle().trimStart().lowercase() }
+            matches.sortedWith(if (descending) order.reversed() else order)
+        }
+        else -> matches
+    }
+    val groups = ordered.groupBy { song ->
         when (grouping) {
             SongGrouping.ARTIST -> song.osuBeatmap?.artist?.trim().orEmpty().ifBlank { "未知艺术家" }
             SongGrouping.INITIAL -> song.songTitle().trimStart().firstOrNull()
                 ?.takeIf { it.isLetterOrDigit() }?.uppercase() ?: "#"
-            SongGrouping.BPM -> song.osuBeatmap?.timing?.firstOrNull()?.let {
-                when (60000.0 / it.beatLengthMs) {
+            SongGrouping.BPM -> song.bpm()?.let { bpm ->
+                when (bpm) {
                     in 0.0..<100.0 -> "0–99 BPM"
                     in 100.0..<140.0 -> "100–139 BPM"
                     in 140.0..<180.0 -> "140–179 BPM"
@@ -360,16 +385,23 @@ private fun songGroups(
             SongGrouping.ORIGIN -> if (song.osuBeatmap == null) "本地音乐" else "osu!lazer"
             SongGrouping.ALL -> ""
         }
-    }.toSortedMap()
+    }
+    // groupBy preserves numeric BPM order and the full title order within each initial.
+    if (grouping == SongGrouping.BPM || grouping == SongGrouping.INITIAL) return groups
+    val order = compareBy<String> { it.lowercase() }.thenBy { it }
+    return groups.toSortedMap(if (descending) order.reversed() else order)
 }
 
 @Composable
-fun SongList(listState: LazyListState) {
+private fun SongList(listState: LazyListState, view: LibraryViewState) {
     var panelOpen by remember { mutableStateOf(false) }
-    var grouping by remember { mutableStateOf(SongGrouping.ALL) }
+    val grouping = view.grouping
+    val descending = grouping in view.descending
     var query by remember { mutableStateOf("") }
     val songs = MusicLibrary.musicList.toList()
-    val groups = remember(songs, grouping, query) { songGroups(songs, grouping, query) }
+    val groups = remember(songs, grouping, query, descending) {
+        songGroups(songs, grouping, query, descending)
+    }
     val scope = rememberCoroutineScope()
     fun resetScroll() {
         scope.launch { listState.scrollToItem(0) }
@@ -427,13 +459,39 @@ fun SongList(listState: LazyListState) {
                     .padding(10.dp)) {
                     LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                         items(SongGrouping.entries) { option ->
-                            Text(option.label, color = Color.White,
-                                modifier = Modifier.fillMaxWidth()
-                                    .background(if (grouping == option) Color(0xFF007DA8) else Color.Transparent)
-                                    .clickable {
-                                        grouping = option
+                            val selected = grouping == option
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .background(if (selected) Color(0xFF007DA8) else Color.Transparent),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(option.label, color = Color.White,
+                                    modifier = Modifier.weight(1f).clickable {
+                                        view.select(option)
                                         resetScroll()
-                                    }.padding(12.dp))
+                                    }.padding(horizontal = 6.dp, vertical = 14.dp))
+                                if (option == SongGrouping.ARTIST || option == SongGrouping.INITIAL ||
+                                    option == SongGrouping.BPM) {
+                                    for (reverse in listOf(false, true)) {
+                                        val label = if (option == SongGrouping.BPM) {
+                                            if (reverse) "高→低" else "低→高"
+                                        } else if (reverse) "Z–A" else "A–Z"
+                                        val active = selected && descending == reverse
+                                        Button(
+                                            onClick = {
+                                                view.select(option, reverse)
+                                                resetScroll()
+                                            },
+                                            modifier = Modifier.width(minOf(68.dp, (panelWidth - 20.dp) * 0.32f)).padding(horizontal = 2.dp),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
+                                            colors = buttonColors(
+                                                if (active) Color(0xFFD9FAFF) else Color(0xFF393966),
+                                                contentColor = if (active) Color(0xFF20204B) else Color.White
+                                            )
+                                        ) { Text(if (panelWidth >= 204.dp) label else if (reverse) "↓" else "↑", maxLines = 1) }
+                                    }
+                                }
+                            }
                         }
                     }
                     OutlinedTextField(
