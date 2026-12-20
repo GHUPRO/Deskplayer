@@ -14,7 +14,7 @@ DeskPlayer 自身源代码采用根目录 [MIT License](./LICENSE) 授权，但�
 | [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) | UI、动画 | Apache-2.0 |
 | [Kotlin Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务 | Apache-2.0 |
 | [JNA](https://github.com/java-native-access/jna) 5.17.0 | JVM 原生接口 | Apache-2.0 或 LGPL-2.1+，见上游发行文件 |
-| [BASS、BASSmix、BASSFLAC、BASSOPUS](https://www.un4seen.com/bass.html) | 播放、混音、音频分析和格式扩展 | Un4seen Developments 及各组件作者，按各官方包所附许可使用，独立安装 |
+| [BASS、BASSmix、BASSFLAC、BASSOPUS](https://www.un4seen.com/bass.html) | 播放、混音、音频分析和格式扩展 | Un4seen Developments 及各组件作者，按各官方包所附许可使用。Windows x64 随应用提供原始 DLL，说明见应用资源目录的 bass/*.txt |
 | [Jaudiotagger](https://central.sonatype.com/artifact/net.jthink/jaudiotagger/3.0.1) 3.0.1 | 音乐元数据及封面 | LGPL；以所分发版本许可证为准 |
 | [AndroidX](https://github.com/androidx/androidx) / Compose 相关组件 | UI、生命周期等 | Apache-2.0；以实际分发组件为准 |
 

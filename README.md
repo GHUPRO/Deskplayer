@@ -36,7 +36,7 @@ git switch feature/bass-audio-engine
 .\gradlew.bat :desktopApp:test :desktopApp:run
 ```
 
-Linux 使用 `./gradlew`。安装任务从 [Un4seen](https://www.un4seen.com/bass.html) 下载 BASS、BASSmix、BASSFLAC 和 BASSOPUS，按构建脚本中的 SHA-256 核对原生库，存入用户目录 `.deskplayer/bass`。如无法联网，可预先把官网下载的四个 ZIP 放到该目录。Windows 文件名为 `bass24.zip`、`bassmix24.zip`、`bassflac24.zip`、`bassopus24.zip`，Linux 文件名在扩展名前加 `-linux`。如上游更新导致摘要变化，请先核对版本和文件来源。EXE 未内置这些库，换电脑需要单独部署。
+Linux 使用 `./gradlew`。安装任务从 [Un4seen](https://www.un4seen.com/bass.html) 下载 BASS、BASSmix、BASSFLAC 和 BASSOPUS，按构建脚本中的 SHA-256 核对原生库，存入用户目录 `.deskplayer/bass`。如无法联网，可预先把官网下载的四个 ZIP 放到该目录。Windows 文件名为 `bass24.zip`、`bassmix24.zip`、`bassflac24.zip`、`bassopus24.zip`，Linux 文件名在扩展名前加 `-linux`。如上游更新导致摘要变化，请先核对版本和文件来源。Windows x64 的打包任务会将四个 DLL 和原始说明文件一起放入应用资源目录的 `bass` 子目录。目标电脑无需运行 `installBass` 或联网获取 BASS。
 
 ### 验证方法
 
@@ -165,6 +165,10 @@ git checkout feature/bass-audio-engine
 ```powershell
 .\gradlew.bat :desktopApp:packageExe
 ```
+
+Windows x64 打包时，Gradle 自动运行 `:desktopApp:prepareWindowsBass`。首次构建需要四个原始 ZIP，已有 DLL 不能替代说明文件。任务优先读取 `%USERPROFILE%\\.deskplayer\\bass` 下的 ZIP，缺失时从 Un4seen 下载并缓存。离线构建请提前放入上文列出的四个 ZIP。若 SHA-256 校验失败，请核对上游文件和版本，不要跳过校验。
+
+可用 `:desktopApp:createDistributable` 生成应用目录。复制时保留整个目录。加载顺序为 JVM 参数 `-Ddeskplayer.bass.dir=...`、应用资源目录下的 `bass`、用户目录下的 `.deskplayer/bass`。不会混用不同目录的组件。发行前请确认各组件授权。
 
 安装包输出目录：`desktopApp/build/compose/binaries/`
 

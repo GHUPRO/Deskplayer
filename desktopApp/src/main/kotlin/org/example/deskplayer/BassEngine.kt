@@ -52,10 +52,13 @@ private const val FFT1024 = Int.MIN_VALUE or 2
 private const val MONO_RMS = 1 or 4
 
 internal class BassEngine(device: Int = -1) : AutoCloseable {
-    private val dir = File(System.getProperty("deskplayer.bass.dir",
-        File(System.getProperty("user.home"), ".deskplayer/bass").path))
+    private val dir = System.getProperty("deskplayer.bass.dir")?.takeIf { it.isNotBlank() }?.let { File(it) }
+        ?: System.getProperty("compose.application.resources.dir")?.takeIf { it.isNotBlank() }
+            ?.let { File(it, "bass") }?.takeIf { it.isDirectory }
+        ?: File(System.getProperty("user.home"), ".deskplayer/bass")
+
     private fun library(name: String): File = File(dir, System.mapLibraryName(name)).also {
-        require(it.isFile) { "缺少 ${it.name}，请运行 gradlew :desktopApp:installBass" }
+        require(it.isFile) { "缺少 ${it.absolutePath}，请修复安装包。源码运行请执行 gradlew :desktopApp:installBass" }
     }
     internal val api = Native.load(library("bass").absolutePath, BassApi::class.java)
     internal val mix = Native.load(library("bassmix").absolutePath, MixApi::class.java)
