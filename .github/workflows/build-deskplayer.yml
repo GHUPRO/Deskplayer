@@ -1,0 +1,178 @@
+name: Build DeskPlayer
+"on":
+  push:
+    branches: [main]
+    paths: [.github/workflows/build-deskplayer.yml]
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 源码分支、标签或提交 SHA
+        required: true
+        default: feature/bass-audio-engine
+      platform:
+        description: 目标平台
+        type: choice
+        options: [Both, Windows, Android]
+        default: Both
+      mode:
+        description: 构建类型（Android Release 未签名）
+        type: choice
+        options: [Debug, Release]
+        default: Debug
+      version:
+        description: 版本号 x.y.z（留空沿用源码）
+        required: false
+      installer:
+        description: Windows 安装版
+        type: boolean
+        default: true
+      portable:
+        description: Windows 便携版
+        type: boolean
+        default: true
+      draft:
+        description: 生成 Release 草稿（需填写版本号，未签名 APK 仅存入 Actions）
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source || 'feature/bass-audio-engine' }}
+          persist-credentials: false
+      - id: pin
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -n "$VERSION" && ! "$VERSION" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$ ]]; then
+            echo "::error::请输入 x.y.z 版本号"; exit 1
+          fi
+          if [[ "${{ inputs.draft }}" == true && ( -z "$VERSION" || "${{ inputs.mode }}" != Release || "${{ inputs.platform }}" == Android ) ]]; then
+            echo "::error::草稿需要 Release 模式、版本号及 Windows 产物"; exit 1
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Source: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    needs: source
+    if: inputs.platform != 'Android'
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build Windows
+        env:
+          VERSION: ${{ inputs.version }}
+          MODE: ${{ inputs.mode || 'Debug' }}
+        run: |
+          $exe = '${{ inputs.installer }}' -ne 'false'
+          $zip = '${{ inputs.portable }}' -ne 'false'
+          if (!$exe -and !$zip) { throw '请选择至少一种 Windows 产物' }
+          $file = 'desktopApp/build.gradle.kts'
+          if ($env:VERSION) {
+            $script = Get-Content $file -Raw
+            if ($script -notmatch 'packageVersion\s*=\s*"[^"]+"') { throw 'Missing packageVersion' }
+            ($script -replace 'packageVersion\s*=\s*"[^"]+"', ('packageVersion = "' + $env:VERSION + '"')) | Set-Content $file -Encoding utf8NoBOM
+          }
+          $prefix = if ($env:MODE -eq 'Release') { 'Release' } else { '' }
+          $variant = if ($prefix) { 'main-release' } else { 'main' }
+          $tasks = @()
+          if ($exe) {
+            if (!(Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+              if (!$env:WIX) { choco install wixtoolset --version=3.14.1 -y --no-progress }
+              $bin = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset v3*\bin\candle.exe" | Select-Object -First 1
+              if (!$bin) { throw 'WiX 3 missing' }
+              $env:Path = "$($bin.DirectoryName);$env:Path"
+            }
+            $tasks += ":desktopApp:package${prefix}Exe"
+          }
+          if ($zip) { $tasks += ":desktopApp:create${prefix}Distributable" }
+          .\gradlew.bat --no-configuration-cache --stacktrace @tasks
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          mkdir dist
+          $root = "desktopApp/build/compose/binaries/$variant"
+          $name = "dist/DeskPlayer-$($env:VERSION ? $env:VERSION : $env:GITHUB_RUN_NUMBER)-$env:MODE-x64"
+          if ($exe) {
+            $files = @(Get-ChildItem "$root/exe/*.exe")
+            if ($files.Count -ne 1) { throw 'Expected one installer' }
+            Copy-Item $files[0].FullName "$name-Setup.exe"
+          }
+          if ($zip) {
+            if (!(Get-ChildItem "$root/app/*/*.exe")) { throw 'Launcher missing' }
+            7z a -tzip "$name-Portable.zip" "$root/app/*"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskPlayer-Windows
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    needs: source
+    if: inputs.platform != 'Windows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build Android
+        working-directory: androidApp
+        env:
+          VERSION: ${{ inputs.version }}
+          MODE: ${{ inputs.mode || 'Debug' }}
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          if [[ -n "$VERSION" ]]; then
+            sed -i -E "s/versionName '[^']+'/versionName '$VERSION'/" build.gradle
+            grep -F "versionName '$VERSION'" build.gradle
+          fi
+          sed -i -E "s/versionCode [0-9]+/versionCode $((100 + GITHUB_RUN_NUMBER))/" build.gradle
+          bash gradlew "assemble$MODE" --stacktrace
+          mkdir dist
+          label=$MODE
+          if [[ "$MODE" == Release ]]; then label=Release-unsigned; fi
+          cp build/outputs/apk/"${MODE,,}"/*.apk "dist/DeskPlayer-${VERSION:-$GITHUB_RUN_NUMBER}-$label.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskPlayer-Android
+          path: androidApp/dist/*.apk
+          if-no-files-found: error
+
+  draft:
+    needs: [source, windows, android]
+    if: always() && inputs.draft && needs.windows.result == 'success' && (needs.android.result == 'success' || needs.android.result == 'skipped')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DeskPlayer-Windows
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft --title "DeskPlayer $VERSION" --notes "Windows build from $SHA"
