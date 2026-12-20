@@ -104,4 +104,16 @@ class OsuBeatmapTest {
         assertEquals(step * 2.5f, peak, 1e-6f)
         assertEquals(peak + step, advanceRingAngle(peak, 0.02f, 0f), 1e-6f)
     }
+
+    @Test
+    fun trianglesPulseAndShareRingAccelerationWithoutJumping() {
+        val dt = 0.02f
+        val idle = advanceTriangleScroll(0f, dt, 0f, 0f)
+        val beat = advanceTriangleScroll(0f, dt, 1f, 0f)
+        assertTrue(beat > idle && idle > 0f)
+        val peak = advanceTriangleScroll(0f, dt, 1f, 1f)
+        assertEquals(advanceRingAngle(0f, dt, 1f) / advanceRingAngle(0f, dt, 0f), peak / beat, 1e-5f)
+        assertEquals(peak + idle, advanceTriangleScroll(peak, dt, 0f, 0f), 1e-6f)
+        assertEquals(beat / 2f, advanceTriangleScroll(4f - beat / 2f, dt, 1f, 0f), 1e-6f)
+    }
 }

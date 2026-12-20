@@ -71,6 +71,12 @@ object MusicLibrary {
         }
     }
 
+    fun songBackground(song: MusicFile): ImageBitmap? = try {
+        OsuLazerSync.coverFor(File(song.path))?.let { decodeCover(it.readBytes()) }
+    } catch (_: Exception) {
+        null
+    }
+
     fun loadAlbumCover(path: String): ByteArray? {
         return try {
             OsuLazerSync.coverFor(File(path))?.let { return it.readBytes() }

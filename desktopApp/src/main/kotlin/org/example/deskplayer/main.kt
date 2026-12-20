@@ -38,6 +38,10 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import javax.imageio.ImageIO
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.platform.LocalWindowInfo
+import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -60,10 +64,34 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.ButtonDefaults.buttonColors
 
 
+// Mouse movement only updates the clock. Avoid recomposition for every pointer sample.
+internal class DesktopIdle {
+    var visible by mutableStateOf(true)
+    var pressed by mutableStateOf(false)
+    private var lastInput = System.nanoTime()
+
+    fun wake() {
+        lastInput = System.nanoTime()
+        visible = true
+    }
+
+    suspend fun awaitIdle() {
+        wake()
+        while (true) {
+            val remaining = IDLE_TIMEOUT_MS - (System.nanoTime() - lastInput) / 1_000_000L
+            if (remaining <= 0L) break
+            delay(remaining)
+        }
+        if (!pressed) visible = false
+    }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() = application {
     val windowState = androidx.compose.ui.window.v2.rememberWindowState()
+    val idle = remember { DesktopIdle() }
     Window(
+        onPreviewKeyEvent = { idle.wake(); false },
         state = windowState,
         onCloseRequest = { AudioPlayer.stop(); exitApplication() },
         title = "DeskPlayer",
@@ -89,7 +117,28 @@ fun main() = application {
                 syncState.syncing.value = false
             }
         }
-        Box(modifier = Modifier.fillMaxSize()) {
+        DesktopSyncDialog(syncState)
+        val keepVisible = !PlayerState.autoHide || PlayerState.SongListShown || idle.pressed ||
+            syncState.syncing.value || syncState.lanSession.value != null || syncState.toolbar.panel != null ||
+            MusicLibrary.musicList.isEmpty() || AudioPlayer.playbackError.value.isNotBlank()
+        val focused = LocalWindowInfo.current.isWindowFocused
+        LaunchedEffect(focused) {
+            idle.pressed = false
+            if (focused) idle.wake()
+        }
+        LaunchedEffect(keepVisible, idle.visible) {
+            if (keepVisible) idle.wake()
+            if (!keepVisible && idle.visible) idle.awaitIdle()
+        }
+        Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    idle.pressed = event.changes.any { it.pressed }
+                    if (event.type != PointerEventType.Exit) idle.wake()
+                }
+            }
+        }) {
             val visual = windowState.isInitialized && !windowState.isMinimized
             SideEffect { AudioPlayer.visualsEnabled = visual }
             if (visual) PlayerVisual(listState)
@@ -97,14 +146,13 @@ fun main() = application {
                 val showList = maxHeight>= 500.dp
                 val showButton = maxWidth >= 900.dp
                 val showTime = maxWidth >= 700.dp
-                Column(){
-                    if (showList) {
-                        Box(Modifier.fillMaxWidth().height(50.dp).align(Alignment.Start).background(Color.White)) {
-                            CtList(syncState, syncScope)
+                androidx.compose.animation.AnimatedVisibility(visible = idle.visible,
+                    enter = fadeIn(), exit = fadeOut()) {
+                    Column(Modifier.fillMaxSize()) {
+                        if (showList) CtList(syncState, syncScope)
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.BottomCenter) {
+                            PlayerBar(showButton, showTime)
                         }
-                    }
-                    Box(Modifier.fillMaxWidth().fillMaxHeight().weight(1f),contentAlignment = Alignment.BottomCenter) {
-                        PlayerBar(showButton,showTime)
                     }
                 }
                 val listShown = PlayerState.SongListShown
@@ -128,6 +176,8 @@ fun main() = application {
 
 
 class OsuSyncUiState {
+    internal val toolbar = ToolbarState()
+    internal val lanSession = mutableStateOf<SyncSession?>(null)
     val syncing = mutableStateOf(true)
     val status = mutableStateOf("")
     val lastRoot = mutableStateOf(OsuLazerSync.defaultRoot)
@@ -138,14 +188,8 @@ fun CtList(syncState: OsuSyncUiState, scope: kotlinx.coroutines.CoroutineScope) 
     var syncing by syncState.syncing
     var status by syncState.status
     var lastRoot by syncState.lastRoot
-    Row(modifier = Modifier.fillMaxWidth().height(50.dp).background(Color(0xFF20204B))) {
-
-        Button(onClick = {
-            changeSongListShown()
-        },modifier = Modifier.height(50.dp).background(color = Color.Blue),colors = buttonColors(Color(0xFF00BCFF))) {
-            Text("List")
-        }
-        Button(onClick = {
+    PlayerToolbar(syncState.toolbar, AudioPlayer.playbackError.value.ifBlank { status }) {
+        ToolButton("刷新", enabled = !syncing) {
             syncing = true
             scope.launch {
                 try {
@@ -159,10 +203,8 @@ fun CtList(syncState: OsuSyncUiState, scope: kotlinx.coroutines.CoroutineScope) 
                     syncing = false
                 }
             }
-        }, enabled = !syncing, modifier = Modifier.height(50.dp),colors = buttonColors(Color(0xFF00BCFF))){
-            Text("Reload")
         }
-        Button(onClick = {
+        ToolButton(if (syncing) "同步中…" else "osu! Sync", enabled = !syncing) {
             val chooser = JFileChooser(lastRoot).apply {
                 dialogTitle = "选择 osu!lazer 数据目录（请先关闭 lazer）"
                 fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
@@ -193,12 +235,8 @@ fun CtList(syncState: OsuSyncUiState, scope: kotlinx.coroutines.CoroutineScope) 
                     }
                 }
             }
-        }, enabled = !syncing, modifier = Modifier.height(50.dp), colors = buttonColors(Color(0xFF00BCFF))) {
-            Text(if (syncing) "Sync..." else "osu! Sync")
         }
-        DesktopSyncButton(!syncing)
-        LogoVolumeButton()
-        Text(AudioPlayer.playbackError.value.ifBlank { status }, color = Color.White, modifier = Modifier.weight(1f).padding(4.dp), maxLines = 2)
+        ToolButton("同步", enabled = !syncing) { syncState.lanSession.value = SyncSession() }
     }
 }
 

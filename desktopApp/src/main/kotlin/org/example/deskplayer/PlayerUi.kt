@@ -1,10 +1,26 @@
 package org.example.deskplayer
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.Switch
+import androidx.compose.material.SwitchDefaults
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +76,9 @@ import androidx.compose.ui.graphics.Brush
 
 
 object PlayerState {
+    var autoHide by mutableStateOf(true)
+    var songBackground by mutableStateOf(true)
+    var backgroundDim by mutableFloatStateOf(0.30f)
     var SongListShown by mutableStateOf(false)
     var currentMusicName by mutableStateOf("")
     var currentMusicIndex by mutableStateOf(0)
@@ -123,53 +142,119 @@ internal fun PlayerVisual(listState: LazyListState) {
     )
 }
 
-// Independent UI scope; changing volume does not recompose the player or list.
-// A regular Popup with explicit constraints avoids Material DropdownMenu's
-// intrinsic measurement of Slider's SubcomposeLayout.
+private val toolbarBlue = Color(0xFF00BCFF)
+private val toolbarNavy = Color(0xFF20204B)
+
+internal const val IDLE_TIMEOUT_MS = 10_000L
+
+internal enum class ToolPanel { SOUND, BACKGROUND }
+
+internal class ToolbarState {
+    var expanded by mutableStateOf(false)
+    var panel by mutableStateOf<ToolPanel?>(null)
+}
+
 @Composable
-internal fun LogoVolumeButton() {
-    var expanded by remember { mutableStateOf(false) }
-    val volume = AudioPlayer.logoSoundVolume.floatValue
-    val percent = kotlin.math.round(volume * 100).toInt()
-    val popupOffset = with(LocalDensity.current) { 50.dp.roundToPx() }
-    Box {
-        Button(
-            onClick = { expanded = !expanded },
-            modifier = Modifier.height(50.dp),
-            colors = buttonColors(Color(0xFF00BCFF))
-        ) {
-            Text("音效 " + percent + "%")
+internal fun ToolButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.size(90.dp, 48.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+        colors = buttonColors(toolbarBlue, contentColor = toolbarNavy)) {
+        Text(label, fontSize = 13.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun GearButton(state: ToolbarState) {
+    val expanded = state.expanded
+    val angle by animateFloatAsState(if (expanded) 112.5f else 0f, tween(250), label = "gear")
+    val fill = if (expanded) Color(0xFFD9FAFF) else toolbarBlue
+    Button(onClick = { state.expanded = !expanded },
+        modifier = Modifier.size(90.dp, 48.dp).semantics {
+            contentDescription = if (expanded) "收起菜单" else "展开菜单"
+        }, colors = buttonColors(fill)) {
+        Canvas(Modifier.size(24.dp)) {
+            val unit = size.minDimension / 24f
+            rotate(angle) {
+                repeat(8) { tooth ->
+                    rotate(tooth * 45f) {
+                        drawRoundRect(toolbarNavy, Offset(9.9f * unit, 0f), Size(4.2f * unit, 6f * unit),
+                            CornerRadius(unit))
+                    }
+                }
+                drawCircle(toolbarNavy, 9f * unit)
+                drawCircle(fill, 4f * unit)
+            }
         }
-        if (expanded) {
-            Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(0, popupOffset),
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true)
+    }
+}
+
+@Composable
+internal fun PlayerToolbar(state: ToolbarState, status: String, actions: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(50.dp).background(toolbarNavy).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ToolButton("列表") {
+                state.expanded = false
+                changeSongListShown()
+            }
+            GearButton(state)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = state.expanded,
+                enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+                exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut()
             ) {
-                Surface(
-                    modifier = Modifier.width(240.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF20204B),
-                    contentColor = Color.White,
-                    elevation = 8.dp
-                ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    actions()
+                    SettingButton(state, ToolPanel.SOUND)
+                    SettingButton(state, ToolPanel.BACKGROUND)
+                    Row(Modifier.size(106.dp, 48.dp)
+                        .toggleable(PlayerState.autoHide, role = Role.Switch) { PlayerState.autoHide = it },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("自动隐藏", color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                        Switch(PlayerState.autoHide, onCheckedChange = null,
+                            colors = SwitchDefaults.colors(checkedThumbColor = toolbarBlue,
+                                uncheckedTrackColor = Color.White))
+                    }
+                }
+            }
+        }
+        if (status.isNotBlank()) Text(status, color = Color.White, modifier = Modifier.padding(start = 6.dp),
+            fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SettingButton(state: ToolbarState, panel: ToolPanel) {
+    val background = panel == ToolPanel.BACKGROUND
+    val value = if (background) PlayerState.backgroundDim else AudioPlayer.logoSoundVolume.floatValue
+    val percent = kotlin.math.round(value * 100).toInt().toString() + "%"
+    val offset = with(LocalDensity.current) { 50.dp.roundToPx() }
+    Box {
+        ToolButton(if (background) "背景 $percent" else "音效 $percent") { state.panel = panel }
+        if (state.panel == panel) {
+            Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, offset),
+                onDismissRequest = { state.panel = null }, properties = PopupProperties(focusable = true)) {
+                Surface(Modifier.width(260.dp), shape = RoundedCornerShape(8.dp), color = toolbarNavy,
+                    contentColor = Color.White, elevation = 8.dp) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text("打击音效音量")
-                        Slider(
-                            value = volume,
-                            onValueChange = AudioPlayer::setLogoSoundVolume,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            valueRange = 0f..1f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color(0xFF00BCFF),
-                                activeTrackColor = Color(0xFF00BCFF),
-                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                            )
-                        )
+                        if (background) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("歌曲背景")
+                                Switch(PlayerState.songBackground, { PlayerState.songBackground = it },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = toolbarBlue))
+                            }
+                        }
+                        Text(if (background) "背景暗化" else "打击音效音量")
+                        Slider(value, {
+                            if (background) PlayerState.backgroundDim = it else AudioPlayer.setLogoSoundVolume(it)
+                        }, Modifier.fillMaxWidth().height(48.dp),
+                            colors = SliderDefaults.colors(thumbColor = toolbarBlue, activeTrackColor = toolbarBlue,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("0%")
-                            Text(percent.toString() + "%")
+                            Text(percent)
                             Text("100%")
                         }
                     }

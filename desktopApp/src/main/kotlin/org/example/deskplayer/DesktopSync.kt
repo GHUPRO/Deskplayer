@@ -96,12 +96,8 @@ private fun SyncSession.serve(files: List<MusicFile>) {
 }
 
 @Composable
-internal fun DesktopSyncButton(enabled: Boolean) {
-    var session by remember { mutableStateOf<SyncSession?>(null) }
-    Button(onClick = { session = SyncSession() }, enabled = enabled,
-        modifier = Modifier.height(50.dp), colors = ButtonDefaults.buttonColors(Color(0xFF00BCFF))) {
-        Text("同步")
-    }
+internal fun DesktopSyncDialog(state: OsuSyncUiState) {
+    var session by state.lanSession
     session?.let { current ->
         DisposableEffect(current) { onDispose { current.cancel() } }
         LaunchedEffect(current) {

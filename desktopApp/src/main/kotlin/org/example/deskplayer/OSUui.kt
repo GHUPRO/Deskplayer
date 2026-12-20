@@ -3,13 +3,20 @@ package org.example.deskplayer
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,10 +50,15 @@ private val OsuPurple = Color(0xFFFFFFFF)
 // Shared by the logo and ray ring so their edges remain aligned.
 private const val LOGO_BEAT_SCALE = 0.25f
 
+private fun kiaiSpeed(boost: Float) = 1f + 1.5f * boost
+
+internal fun advanceTriangleScroll(position: Float, dt: Float, beat: Float, boost: Float): Float =
+    (position + dt * (0.035f + 0.15f * beat) * kiaiSpeed(boost)) % 4f
+
 internal fun advanceRingAngle(angle: Float, dt: Float, boost: Float): Float {
     val turn = 2f * PI.toFloat()
     val baseSpeed = turn / 32f * 1.5f
-    return (angle + dt * baseSpeed * (1f + 1.5f * boost)) % turn
+    return (angle + dt * baseSpeed * kiaiSpeed(boost)) % turn
 }
 
 // 主入口
@@ -68,19 +80,6 @@ fun OsuMenuVisual(
     // A single animation clock, retained across pause/resume.
     val elapsed = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val ringAngle = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val latestBoost = rememberUpdatedState(rotationBoost)
-    LaunchedEffect(isPlaying, renderActive) {
-        if (!isPlaying || !renderActive) return@LaunchedEffect
-        var last = withFrameNanos { it }
-        while (true) {
-            val now = withFrameNanos { it }
-            val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-            elapsed.floatValue = (elapsed.floatValue + dt) % 288f
-            ringAngle.floatValue = advanceRingAngle(ringAngle.floatValue, dt, latestBoost.value)
-            last = now
-        }
-    }
-
     val intensity by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
         animationSpec = tween(if (paused) 420 else if (isPlaying) 90 else 0, easing = LinearEasing),
@@ -101,14 +100,29 @@ fun OsuMenuVisual(
         label = "beat_pulse"
     )
 
+    val scroll = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val latestBeat = rememberUpdatedState(beatPulse * intensity)
+    val latestBoost = rememberUpdatedState(rotationBoost)
+    LaunchedEffect(isPlaying, renderActive) {
+        if (!isPlaying || !renderActive) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            scroll.floatValue = advanceTriangleScroll(scroll.floatValue, dt, latestBeat.value, latestBoost.value)
+            elapsed.floatValue = (elapsed.floatValue + dt) % 288f
+            ringAngle.floatValue = advanceRingAngle(ringAngle.floatValue, dt, latestBoost.value)
+            last = now
+        }
+    }
+
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        BackgroundLayer(
-            elapsed = elapsed,
-            modifier = Modifier.fillMaxSize()
-        )
+        PlayerBackdrop {
+            BackgroundLayer(elapsed, scroll, latestBeat, Modifier.fillMaxSize())
+        }
 
         if (edge > 0f) {
             Canvas(Modifier.fillMaxSize()) {
@@ -151,10 +165,33 @@ fun OsuMenuVisual(
     }
 }
 
+// Only the backdrop fades. Keep the last decoded frame until the screen is black.
+@Composable
+private fun PlayerBackdrop(defaultLayer: @Composable () -> Unit) {
+    val song = if (PlayerState.songBackground) MusicLibrary.musicList.getOrNull(PlayerState.currentMusicIndex) else null
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
+    val black = remember { Animatable(0f) }
+    LaunchedEffect(song) {
+        val next = async(Dispatchers.IO) { song?.let(MusicLibrary::songBackground) }
+        if (song != null || image != null) black.animateTo(1f, tween(180))
+        image = next.await()
+        if (black.value > 0f) black.animateTo(0f, tween(320))
+    }
+    val current = image
+    if (current == null) defaultLayer()
+    else Image(current, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    Canvas(Modifier.fillMaxSize()) {
+        val dim = PlayerState.backgroundDim
+        drawRect(Color.Black.copy(alpha = dim + (1f - dim) * black.value))
+    }
+}
+
 // 背景：渐变 + 漂浮三角形
 @Composable
 private fun BackgroundLayer(
     elapsed: androidx.compose.runtime.FloatState,
+    scroll: androidx.compose.runtime.FloatState,
+    beat: androidx.compose.runtime.State<Float>,
     modifier: Modifier = Modifier
 ) {
     val triangles = remember {
@@ -167,6 +204,7 @@ private fun BackgroundLayer(
         }
     }
 
+    val path = remember { Path() }
     Canvas(modifier = modifier) {
         val phase = elapsed.floatValue * (2f * PI.toFloat() / 18f)
         val w = size.width
@@ -189,12 +227,18 @@ private fun BackgroundLayer(
 
         triangles.forEachIndexed { index, triangle ->
             val x = triangle.first * w
-            val y = triangle.second * h
-            val radius = triangle.third
+            // Quarter-step speeds wrap seamlessly when the shared scroll counter resets.
+            val speed = 0.75f + (index % 3) * 0.25f
+            val base = triangle.third * (size.minDimension / 720f).coerceIn(0.55f, 2f)
+            val margin = base * 1.5f
+            val fraction = (triangle.second + 6f - scroll.floatValue * speed) % 1f
+            val y = fraction * (h + 2f * margin) - margin
+            val radius = base * (1f + 0.38f * beat.value)
 
             val offset = sin(phase + index * 0.7f) * 12f
 
-            val path = Path().apply {
+            path.apply {
+                reset()
                 moveTo(x + offset, y - radius)
                 lineTo(x + radius + offset, y + radius)
                 lineTo(x - radius + offset, y + radius)
@@ -204,9 +248,9 @@ private fun BackgroundLayer(
             drawPath(
                 path = path,
                 color = if (index % 2 == 0) {
-                    OsuPink.copy(alpha = 0.12f)
+                    OsuPink.copy(alpha = 0.20f)
                 } else {
-                    OsuBlue.copy(alpha = 0.10f)
+                    OsuBlue.copy(alpha = 0.16f)
                 },
                 style = Stroke(width = 1.2f)
             )

@@ -45,6 +45,16 @@ object MusicLibrary {
         }
     }
 
+    fun songBackground(song: MusicFile) = runCatching {
+        val path = song.cover?.path ?: return@runCatching null
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, options)
+        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 2048)
+            options.inSampleSize *= 2
+        options.inJustDecodeBounds = false
+        BitmapFactory.decodeFile(path, options)?.asImageBitmap()
+    }.getOrNull()
+
     fun cover(song: MusicFile) = runCatching {
         val bytes = song.cover?.readBytes() ?: MediaMetadataRetriever().let {
             try { it.setDataSource(song.audio.path); it.embeddedPicture } finally { it.release() }
