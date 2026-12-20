@@ -7,7 +7,18 @@ import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,8 +46,20 @@ class MainActivity : ComponentActivity() {
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = refresh()
     }
+    private fun hideSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        hideSystemBars()
         setContent {
             MaterialTheme {
                 Box(Modifier.fillMaxSize().background(navy).safeDrawingPadding()) {
@@ -65,33 +88,72 @@ private val navy = Color(0xFF20204B)
 private val cyan = Color(0xFF00BCFF)
 
 @Composable
-private fun Control(label: String, action: () -> Unit) {
-    Button(onClick = action, colors = ButtonDefaults.buttonColors(cyan, contentColor = navy),
+private fun Control(label: String, action: () -> Unit, modifier: Modifier = Modifier) {
+    Button(onClick = action, modifier = modifier, colors = ButtonDefaults.buttonColors(cyan, contentColor = navy),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
         Text(label, fontSize = 13.sp, maxLines = 1)
     }
 }
+
+private const val IDLE_TIMEOUT_MS = 10_000L
 
 @Composable
 private fun PlayerScreen() {
     val list = rememberLazyListState()
     val view = remember { LibraryViewState() }
     var sync by remember { mutableStateOf(false) }
+    var volumeOpen by remember { mutableStateOf(false) }
     val shown = PlayerState.SongListShown
-    BackHandler(shown) { PlayerState.SongListShown = false }
-    Box(Modifier.fillMaxSize()) {
-        PlayerVisual(list)
-        Row(Modifier.fillMaxWidth().height(50.dp).background(navy).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Control("列表", ::changeSongListShown)
-            Control("同步") { sync = true }
-            LogoVolumeButton()
-            Text(AudioPlayer.playbackError.value.ifBlank {
-                if (MusicLibrary.musicList.isEmpty()) "点击同步，从电脑接收曲库"
-                else "${MusicLibrary.musicList.size} 首"
-            }, color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    var visible by remember { mutableStateOf(true) }
+    var touching by remember { mutableStateOf(false) }
+    var interactions by remember { mutableIntStateOf(0) }
+    val keepVisible = shown || sync || volumeOpen || MusicLibrary.musicList.isEmpty() ||
+        AudioPlayer.playbackError.value.isNotBlank()
+
+    LaunchedEffect(keepVisible, touching, interactions, visible) {
+        if (keepVisible) visible = true
+        else if (visible && !touching) {
+            delay(IDLE_TIMEOUT_MS)
+            if (!touching) visible = false
         }
-        Box(Modifier.align(Alignment.BottomCenter)) { Controls() }
+    }
+    BackHandler(shown) { PlayerState.SongListShown = false }
+    BackHandler(volumeOpen) { volumeOpen = false }
+    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+        // Observe before sliders/buttons consume events. Count even taps shorter than a frame.
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            touching = true
+            try {
+                while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) {
+                    // Wait for the last finger to lift.
+                }
+            } finally {
+                touching = false
+                interactions++
+            }
+        }
+    }) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val rayScale = (minOf(maxWidth, maxHeight).value / 540f).coerceIn(0.60f, 0.90f)
+            CompositionLocalProvider(LocalRayLengthScale provides rayScale) { PlayerVisual(list) }
+        }
+        androidx.compose.animation.AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+            TopBar(onSync = { sync = true }, onVolume = { volumeOpen = true })
+        }
+        androidx.compose.animation.AnimatedVisibility(visible, modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(), exit = fadeOut()) { Controls() }
+        if (!visible || volumeOpen) {
+            // A wake-up tap must not toggle the logo sound or activate a fading control.
+            Box(Modifier.fillMaxSize().clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null,
+                onClickLabel = if (volumeOpen) "关闭音效设置" else "显示播放控件"
+            ) {
+                volumeOpen = false
+                visible = true
+            })
+        }
+        if (volumeOpen) VolumePanel()
         androidx.compose.animation.AnimatedVisibility(visible = shown,
             enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f))
@@ -99,6 +161,39 @@ private fun PlayerScreen() {
         }
         LibraryPanel(shown) { SongList(list, view, shown) }
         if (sync) SyncDialog { sync = false }
+    }
+}
+
+@Composable
+private fun TopBar(onSync: () -> Unit, onVolume: () -> Unit) {
+    val button = Modifier.size(width = 100.dp, height = 48.dp)
+    val percent = kotlin.math.round(AudioPlayer.logoSoundVolume.floatValue * 100).toInt()
+    Row(Modifier.fillMaxWidth().height(56.dp).background(navy).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Control("列表", ::changeSongListShown, button)
+        Control("同步", onSync, button)
+        Control("音效 $percent%", onVolume, button)
+        Text(AudioPlayer.playbackError.value.ifBlank {
+            if (MusicLibrary.musicList.isEmpty()) "点击同步，从电脑接收曲库"
+            else "${MusicLibrary.musicList.size} 首"
+        }, color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun VolumePanel() {
+    Surface(Modifier.padding(top = 56.dp, start = 8.dp).width(312.dp),
+        color = navy, contentColor = Color.White, elevation = 8.dp) {
+        Column(Modifier.padding(16.dp)) {
+            Text("打击音效音量")
+            Slider(AudioPlayer.logoSoundVolume.floatValue, AudioPlayer::setLogoSoundVolume,
+                colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = cyan,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("0%")
+                Text("100%")
+            }
+        }
     }
 }
 

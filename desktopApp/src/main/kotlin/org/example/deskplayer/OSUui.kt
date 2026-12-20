@@ -219,6 +219,7 @@ private fun BackgroundLayer(
 // additive layers, a dead zone and time-based decay (independent implementation).
 // https://github.com/ppy/osu/blob/master/osu.Game/Screens/Menu/LogoVisualisation.cs
 private const val RAY_COUNT = 200
+internal val LocalRayLengthScale = androidx.compose.runtime.staticCompositionLocalOf { 1f }
 private const val RAY_LENGTH_DP = 420f
 private const val RAY_DEAD_ZONE = 0.012f
 private const val RAY_COMPRESSION_KNEE = 0.12f
@@ -234,6 +235,7 @@ private fun SpectrumLayer(
     renderActive: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val rayLength = (RAY_LENGTH_DP * LocalRayLengthScale.current).dp
     val targetAmplitudes = rememberUpdatedState(amplitudes)
     val animatedAmplitudes = remember { mutableStateOf(FloatArray(RAY_COUNT)) }
     val visible = intensity > 0f
@@ -279,8 +281,8 @@ private fun SpectrumLayer(
         // Match the logo's instantaneous radius, including its RMS scaling.
         val radius = size.minDimension * 0.155f * (1f + beat * LOGO_BEAT_SCALE) *
             (1f + rms.coerceIn(0f, 1f) * 0.025f)
-        // Fixed logical length, NOT a fraction of the available window or remaining space.
-        val lengthScale = intensity * RAY_LENGTH_DP.dp.toPx() * (1f + beat * 0.30f)
+        // Scale the base length only. Peaks can still extend beyond the viewport.
+        val lengthScale = intensity * rayLength.toPx() * (1f + beat * 0.30f)
         val spectrum = animatedAmplitudes.value
         spectrum.copyInto(sorted)
         sorted.sort()
