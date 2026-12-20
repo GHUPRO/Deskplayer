@@ -1,6 +1,9 @@
 package org.example.deskplayer
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
+import androidx.compose.ui.graphics.ImageBitmap
 import android.media.MediaMetadataRetriever
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.Snapshot
@@ -45,27 +48,46 @@ object MusicLibrary {
         }
     }
 
-    fun songBackground(song: MusicFile) = runCatching {
-        val path = song.cover?.path ?: return@runCatching null
+    private inline fun decodeArt(limit: Int, decode: (BitmapFactory.Options) -> Bitmap?): ImageBitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, options)
-        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 2048)
-            options.inSampleSize *= 2
+        decode(options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            Log.w("DeskPlayer", "Cannot read artwork dimensions")
+            return null
+        }
+        // The platform accepts zero as a default, but it cannot be used as a divisor.
+        var sample = 1
+        val edge = maxOf(options.outWidth, options.outHeight)
+        while (edge.toLong() > limit.toLong() * sample) sample *= 2
+        options.inSampleSize = sample
         options.inJustDecodeBounds = false
-        BitmapFactory.decodeFile(path, options)?.asImageBitmap()
-    }.getOrNull()
+        return decode(options)?.asImageBitmap()
+    }
 
-    fun cover(song: MusicFile) = runCatching {
-        val bytes = song.cover?.readBytes() ?: MediaMetadataRetriever().let {
-            try { it.setDataSource(song.audio.path); it.embeddedPicture } finally { it.release() }
-        } ?: return@runCatching null
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 512)
-            options.inSampleSize *= 2
-        options.inJustDecodeBounds = false
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
-    }.getOrNull()
+    private fun syncedArt(song: MusicFile, limit: Int): ImageBitmap? {
+        val file = song.cover ?: return null
+        return try {
+            decodeArt(limit) { BitmapFactory.decodeFile(file.path, it) }
+        } catch (e: Exception) {
+            Log.w("DeskPlayer", "Cannot decode synced artwork", e)
+            null
+        }
+    }
+
+    fun songBackground(song: MusicFile) = syncedArt(song, 2048)
+
+    fun cover(song: MusicFile): ImageBitmap? {
+        syncedArt(song, 512)?.let { return it }
+        return try {
+            val bytes = MediaMetadataRetriever().let {
+                try { it.setDataSource(song.audio.path); it.embeddedPicture } finally { it.release() }
+            } ?: return null
+            decodeArt(512) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
+        } catch (e: Exception) {
+            Log.w("DeskPlayer", "Cannot decode embedded artwork", e)
+            null
+        }
+    }
 
     internal fun sync(session: SyncSession, host: String, pin: String) = synchronized(mutex) {
         require(host.matches(Regex("""(\d{1,3}\.){3}\d{1,3}"""))) { "请输入电脑 IPv4 地址" }
