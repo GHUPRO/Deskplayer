@@ -4,6 +4,7 @@ import android.content.*
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.WindowManager.LayoutParams
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -59,10 +60,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                    LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         hideSystemBars()
         setContent {
             MaterialTheme {
-                Box(Modifier.fillMaxSize().background(navy).safeDrawingPadding()) {
+                Box(Modifier.fillMaxSize().background(navy)) {
                     if (renderPlayer) PlayerScreen()
                 }
             }
@@ -160,7 +168,10 @@ private fun PlayerScreen() {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f))
                 .clickable { PlayerState.SongListShown = false })
         }
-        LibraryPanel(shown) { SongList(list, view, shown) }
+        // Keep the player and scrim full bleed. Only the library needs safe bounds.
+        Box(Modifier.displayCutoutPadding().imePadding()) {
+            LibraryPanel(shown) { SongList(list, view, shown) }
+        }
         if (sync) SyncDialog { sync = false }
     }
 }
