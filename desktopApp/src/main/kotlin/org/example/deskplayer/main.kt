@@ -34,6 +34,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import javax.imageio.ImageIO
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.DpSize
@@ -63,7 +66,11 @@ fun main() = application {
     Window(
         state = windowState,
         onCloseRequest = { AudioPlayer.stop(); exitApplication() },
-        title = "Deskplayer",
+        title = "DeskPlayer",
+        icon = remember {
+            val url = requireNotNull(PlayerState::class.java.getResource("/DeskPlayer.png"))
+            BitmapPainter(ImageIO.read(url).toComposeImageBitmap())
+        },
         minSize = DpSize(200.dp, 200.dp),
     ) {
         val syncState = remember { OsuSyncUiState() }

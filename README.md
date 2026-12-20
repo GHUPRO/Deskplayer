@@ -160,6 +160,34 @@ git checkout feature/bass-audio-engine
 .\gradlew.bat :desktopApp:run
 ```
 
+### IDEA 本地打包
+
+在 Windows 上用 IDEA 打开仓库根目录，刷新 Gradle，进入根工程的 **Tasks → distribution**。双击任务即可打包，成功后自动打开对应的输出目录。Windows 端使用现有 Compose Desktop 打包工具链，需安装 JDK 对应的 WiX。安装向导允许选择安装目录，并创建桌面快捷方式和开始菜单项。
+
+| 根任务 | Windows | Android |
+| --- | --- | --- |
+| `buildAll` | 常规 EXE | Debug APK |
+| `buildAllRelease` | Release EXE | Release APK |
+| `buildAndroidDebug` | — | Debug APK |
+| `buildAndroidRelease` | — | Release APK |
+
+只构建 Windows 可在 desktopApp 中运行 `packageExe` 或 `packageReleaseExe`。Release 不启用 ProGuard，保留 JNA 及反射调用。EXE 沿用原有签名状态。Windows 输出位于 `desktopApp/build/compose/binaries/main/exe/` 和 `main-release/exe/`，Android 输出位于 `androidApp/build/outputs/apk/debug/` 和 `release/`。
+
+两端共用根目录 `version.properties`。更新 `versionName` 时使用三段数字，并为 Android 递增 `versionCode`。Android 仍由自己的 Gradle Wrapper 构建。可设置环境变量 `DESKPLAYER_ANDROID_JAVA_HOME` 指向 JDK 17，并通过 `ANDROID_HOME` 或 local.properties 中的 sdk.dir 指定 SDK。
+
+#### Android 发布签名
+
+没有配置密钥时 Release 会生成 **unsigned APK**，无法直接安装。若需自动签名，在启动 IDEA 前配置下列本机环境变量，或在对应 Gradle 运行配置中提供。不要提交私钥、密码或含密码的运行配置。
+
+| 变量 | 内容 |
+| --- | --- |
+| `DESKPLAYER_STORE_FILE` | 密钥库绝对路径 |
+| `DESKPLAYER_STORE_PASSWORD` | 密钥库密码 |
+| `DESKPLAYER_KEY_ALIAS` | 密钥别名 |
+| `DESKPLAYER_KEY_PASSWORD` | 密钥密码 |
+
+覆盖安装需要使用与已安装版本相同的签名。只设置部分变量会中止 Release 构建。打包任务只在本地生成文件，不会上传或发布。
+
 构建 Windows EXE 安装包：
 
 ```powershell

@@ -1,3 +1,4 @@
+import java.util.Properties
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
@@ -95,9 +96,16 @@ val prepareWindowsBass = tasks.register("prepareWindowsBass") {
     }
 }
 
+val deskVersion = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+
 compose.desktop {
     application {
         mainClass = "org.example.deskplayer.MainKt"
+
+        // Keep JNA and reflection-based audio bindings intact in the release image.
+        buildTypes.release.proguard.isEnabled.set(false)
 
         nativeDistributions {
             if (System.getProperty("os.name").startsWith("Windows")) {
@@ -107,8 +115,15 @@ compose.desktop {
                 appResourcesRootDir.set(prepareWindowsBass.map { bassResources.get() })
             }
             targetFormats(TargetFormat.Exe)
-            packageName = "org.example.deskplayer"
-            packageVersion = "1.0.0"
+            packageName = "DeskPlayer"
+            packageVersion = deskVersion.getProperty("versionName")
+            windows {
+                iconFile.set(project.layout.projectDirectory.file("packaging/DeskPlayer.ico"))
+                dirChooser = true
+                shortcut = true
+                menu = true
+                menuGroup = "DeskPlayer"
+            }
         }
     }
 }

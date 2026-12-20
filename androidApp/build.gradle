@@ -5,7 +5,33 @@ plugins {
 }
 apply plugin: "org.jetbrains.kotlin.android"
 
+def deskVersion = new Properties()
+file('../version.properties').withInputStream { deskVersion.load(it) }
+
+def signingKeys = ['STORE_FILE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
+def signingValues = signingKeys.collectEntries { key ->
+    def name = "DESKPLAYER_${key}".toString()
+    [(key): providers.environmentVariable(name).orNull]
+}
+def signedRelease = signingValues.values().every { it }
+def partialSigning = !signedRelease && signingValues.values().any { it }
+
 android {
+    signingConfigs {
+        if (signedRelease) {
+            release {
+                storeFile file(signingValues.STORE_FILE)
+                storePassword signingValues.STORE_PASSWORD
+                keyAlias signingValues.KEY_ALIAS
+                keyPassword signingValues.KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (signedRelease) signingConfig signingConfigs.release
+        }
+    }
     namespace 'org.example.deskplayer'
     compileSdk 35
     buildToolsVersion '35.0.0'
@@ -13,8 +39,8 @@ android {
         applicationId 'org.example.deskplayer'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.2'
+        versionCode deskVersion.getProperty('versionCode').toInteger()
+        versionName deskVersion.getProperty('versionName')
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
     }
     buildFeatures { compose true }
@@ -79,3 +105,10 @@ tasks.register('installAndroidBass') {
     }
 }
 preBuild.dependsOn 'sharedPlayer', 'installAndroidBass'
+
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    doFirst {
+        if (partialSigning) throw new GradleException('Incomplete DESKPLAYER signing environment. See README.')
+        if (!signedRelease) logger.warn('DeskPlayer: unsigned Release APK. Sign before installing or publishing.')
+    }
+}
