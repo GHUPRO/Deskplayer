@@ -83,7 +83,7 @@ fun main() = application {
             }
         }
         Box(modifier = Modifier.fillMaxSize()) {
-            val visual = !windowState.isMinimized
+            val visual = windowState.isInitialized && !windowState.isMinimized
             SideEffect { AudioPlayer.visualsEnabled = visual }
             if (visual) PlayerVisual(listState)
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().fillMaxHeight().align(Alignment.BottomCenter)) {
