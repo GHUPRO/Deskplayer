@@ -89,9 +89,12 @@ class PlaybackService : Service() {
         else registerReceiver(noisy, filter)
         startForeground(42, notification())
         val granted = focus()
+
         scope.launch {
-            snapshotFlow { AudioPlayer.isPlaying.value to AudioPlayer.duration.value }
-                .collect { (playing, _) ->
+            snapshotFlow {
+                Triple(AudioPlayer.isPlaying.value, AudioPlayer.duration.value,
+                    PlayerState.currentPlayMode to AudioPlayer.logoSoundEnabled.value)
+            }.collect { (playing, _, _) ->
                     if (playing && !granted && !focus()) { pause(); return@collect }
                     if (playing && !wake.isHeld) wake.acquire()
                     if (!playing && wake.isHeld) wake.release()
@@ -177,8 +180,9 @@ class PlaybackService : Service() {
         val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val label = if (playing) "暂停" else "播放"
         val builder = Notification.Builder(this, "music")
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_dp_status)
             .setCategory(Notification.CATEGORY_TRANSPORT)
+            .setColor(card.color).setColorized(true)
             .setContentTitle(card.title).setContentText(card.artist)
             .setContentIntent(openPlayer).setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false)
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -190,28 +194,45 @@ class PlaybackService : Service() {
                 .addAction(icon, label, command("toggle"))
                 .addAction(android.R.drawable.ic_media_next, "下一首", command("next")).build()
         }
-        val views = RemoteViews(packageName, R.layout.notification_player).apply {
-            setInt(R.id.player_card, "setBackgroundColor", card.color)
+        // SystemUI owns the outer card. Both content layouts remain transparent.
+        fun content(layout: Int, expanded: Boolean) = RemoteViews(packageName, layout).apply {
             setTextViewText(R.id.player_title, card.title)
             setTextViewText(R.id.player_artist, card.artist)
             val art = card.art
             if (art != null) setImageViewBitmap(R.id.player_art, art)
-            else setImageViewResource(R.id.player_art, android.R.drawable.ic_menu_gallery)
-            setImageViewResource(R.id.player_toggle, icon)
+            else setImageViewResource(R.id.player_art, R.drawable.deskplayer_art)
+            setImageViewResource(R.id.player_toggle, if (playing) R.drawable.ic_dp_pause else R.drawable.ic_dp_play)
             setContentDescription(R.id.player_toggle, label)
             setOnClickPendingIntent(R.id.player_card, openPlayer)
             setOnClickPendingIntent(R.id.player_prev, command("prev"))
             setOnClickPendingIntent(R.id.player_toggle, command("toggle"))
             setOnClickPendingIntent(R.id.player_next, command("next"))
+            if (expanded) {
+                val mode = PlayerState.currentPlayMode
+                val beat = AudioPlayer.logoSoundEnabled.value
+                setImageViewResource(R.id.player_mode, when (mode) {
+                    "随机" -> R.drawable.ic_dp_shuffle
+                    "单曲" -> R.drawable.ic_dp_repeat
+                    else -> R.drawable.ic_dp_order
+                })
+                setContentDescription(R.id.player_mode, "播放模式：$mode，点击切换")
+                setImageViewResource(R.id.player_beat, if (beat) R.drawable.ic_dp_beat else R.drawable.ic_dp_silent)
+                setContentDescription(R.id.player_beat, if (beat) "关闭节拍音效" else "开启节拍音效")
+                setOnClickPendingIntent(R.id.player_mode, command("mode"))
+                setOnClickPendingIntent(R.id.player_beat, command("beat"))
+                setOnClickPendingIntent(R.id.player_stop, command("stop"))
+            }
         }
         return builder.setStyle(Notification.DecoratedCustomViewStyle())
-            .setCustomContentView(views).setCustomBigContentView(views)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "退出", command("stop"))
+            .setCustomContentView(content(R.layout.notification_player, false))
+            .setCustomBigContentView(content(R.layout.notification_player_expanded, true))
             .build()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            "mode" -> nextPlayMode()
+            "beat" -> AudioPlayer.toggleLogoSound()
             "prev" -> upMusicPlay()
             "next" -> manualNextMusic()
             "toggle" -> PlayerPlatform.toggle()

@@ -1,0 +1,43 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/player_card" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/player_art" android:layout_width="48dp"
+            android:layout_height="48dp" android:scaleType="centerCrop"
+            android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:orientation="vertical"
+            android:paddingStart="8dp" android:paddingEnd="4dp">
+            <TextView android:id="@+id/player_title" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textColor="#FFFFFF"
+                android:textStyle="bold" android:textSize="16sp" android:singleLine="true"
+                android:ellipsize="end" android:includeFontPadding="false" />
+            <TextView android:id="@+id/player_artist" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textColor="#E6FFFFFF"
+                android:textSize="13sp" android:singleLine="true" android:ellipsize="end"
+                android:includeFontPadding="false" />
+        </LinearLayout>
+        <ImageButton android:id="@+id/player_stop" android:layout_width="40dp"
+            android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:scaleType="centerInside" android:contentDescription="退出播放" android:src="@drawable/ic_dp_stop" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp"
+        android:orientation="horizontal">
+        <ImageButton android:id="@+id/player_mode" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:scaleType="centerInside" android:contentDescription="播放模式" android:src="@drawable/ic_dp_order" />
+        <ImageButton android:id="@+id/player_prev" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:scaleType="centerInside" android:contentDescription="上一首" android:src="@drawable/ic_dp_prev" />
+        <ImageButton android:id="@+id/player_toggle" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:scaleType="centerInside" android:contentDescription="播放" android:src="@drawable/ic_dp_play" />
+        <ImageButton android:id="@+id/player_next" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:scaleType="centerInside" android:contentDescription="下一首" android:src="@drawable/ic_dp_next" />
+        <ImageButton android:id="@+id/player_beat" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:scaleType="centerInside" android:contentDescription="节拍音效" android:src="@drawable/ic_dp_beat" />
+    </LinearLayout>
+</LinearLayout>
