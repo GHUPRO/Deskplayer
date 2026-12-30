@@ -7,8 +7,8 @@ import kotlin.random.Random
 // Fractions of the full canvas. Origins are mirrored at the bottom corners.
 internal const val FOUNTAIN_HEIGHT = 0.77f       // maximum rise / height
 internal const val FOUNTAIN_WIDTH = 0.32f        // maximum inward travel / width at apex
-internal const val FOUNTAIN_INSET = 0.105f       // nozzle centre from each edge / width
-internal const val FOUNTAIN_SWAY = 0.036f        // nozzle oscillation amplitude / width
+internal const val FOUNTAIN_INSET = 0.010f       // nozzle centre from each edge / width
+internal const val FOUNTAIN_SWAY = 0.200f        // nozzle oscillation amplitude / width
 internal const val FOUNTAIN_TAIL = 0.105f        // initial streak length / height
 internal const val FOUNTAIN_EMIT_MS = 680f
 internal const val FOUNTAIN_WINDOW_MS = 2200f
