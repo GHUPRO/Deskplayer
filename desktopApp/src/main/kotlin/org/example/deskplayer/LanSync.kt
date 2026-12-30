@@ -35,14 +35,27 @@ internal data class Changes(val added: Int, val updated: Int, val removed: Int, 
 
 // Hashes are the only filenames on the receiver. Sender paths never cross the wire.
 internal object LanSync {
+    // The same six certificate digest bytes fit in eight URL-safe characters.
+    internal fun pairingCode(cert: ByteArray): String =
+        java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(cert).copyOf(6))
+
+    fun validPin(pin: String) = pin.matches(Regex("[A-Za-z0-9_-]{8}|[0-9a-fA-F]{12}"))
+
+    internal fun matchesPin(cert: ByteArray, pin: String): Boolean = when (pin.length) {
+        8 -> pairingCode(cert) == pin
+        12 -> cert.sha256().take(12).equals(pin, ignoreCase = true)
+        else -> false
+    }
+
     fun client(pin: String): SSLSocket {
-        require(pin.matches(Regex("[0-9a-f]{12}")))
+        require(validPin(pin))
         val ctx = SSLContext.getInstance("TLS")
         ctx.init(null, arrayOf<TrustManager>(object : X509TrustManager {
             override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
             override fun checkClientTrusted(chain: Array<X509Certificate>, auth: String) = throw CertificateException()
             override fun checkServerTrusted(chain: Array<X509Certificate>, auth: String) {
-                if (chain.size != 1 || !chain[0].encoded.sha256().startsWith(pin))
+                if (chain.size != 1 || !matchesPin(chain[0].encoded, pin))
                     throw CertificateException("配对码不匹配")
             }
         }), null)

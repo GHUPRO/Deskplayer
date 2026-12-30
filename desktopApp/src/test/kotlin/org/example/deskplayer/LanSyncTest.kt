@@ -9,6 +9,17 @@ import javax.net.ssl.SSLSocket
 import kotlin.test.*
 
 class LanSyncTest {
+    @Test fun compactPairingCode() {
+        val cert = "abc".toByteArray()
+        val code = LanSync.pairingCode(cert)
+        assertEquals("ungWv48B", code)
+        assertTrue(LanSync.validPin(code))
+        assertTrue(LanSync.matchesPin(cert, code))
+        assertFalse(LanSync.matchesPin(cert, code.lowercase()))
+        assertTrue(LanSync.matchesPin(cert, "BA7816BF8F01"))
+        assertFalse(LanSync.validPin(code.dropLast(1)))
+    }
+
     @Test fun mirrorOverTls() {
         val root = Files.createTempDirectory("desk-sync").toFile()
         val phone = File(root, "mirror")

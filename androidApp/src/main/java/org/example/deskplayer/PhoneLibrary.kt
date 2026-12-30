@@ -92,7 +92,7 @@ object MusicLibrary {
     internal fun sync(session: SyncSession, host: String, pin: String) = synchronized(mutex) {
         require(host.matches(Regex("""(\d{1,3}\.){3}\d{1,3}"""))) { "请输入电脑 IPv4 地址" }
         val ip = InetAddress.getByName(host)
-        require(ip.isSiteLocalAddress && pin.matches(Regex("[a-f0-9]{12}"))) { "请检查局域网地址与配对码" }
+        require(ip.isSiteLocalAddress && LanSync.validPin(pin)) { "请检查局域网地址与配对码" }
         session.status = "正在连接电脑…"
         LanSync.client(pin).use { socket ->
             session.attach(socket)

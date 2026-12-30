@@ -1,6 +1,11 @@
 package org.example.deskplayer
 
 import android.app.*
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.widget.RemoteViews
+import androidx.compose.ui.graphics.asAndroidBitmap
+import kotlinx.coroutines.flow.collectLatest
 import android.content.*
 import android.media.*
 import android.media.session.MediaSession
@@ -51,7 +56,8 @@ class PlaybackService : Service() {
     private fun pause() { if (AudioPlayer.isPlaying.value) AudioPlayer.togglePlay() }
     private val request by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setOnAudioFocusChangeListener { if (it < 0) pause() }.build()
     }
     fun focus(): Boolean = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
@@ -65,6 +71,7 @@ class PlaybackService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("music", "音乐播放", NotificationManager.IMPORTANCE_LOW))
         session = MediaSession(this, "DeskPlayer")
+        session.setSessionActivity(openPlayer)
         session.setCallback(object : MediaSession.Callback() {
             override fun onPause() = pause()
             override fun onPlay() { if (!AudioPlayer.isPlaying.value) PlayerPlatform.toggle() }
@@ -83,14 +90,31 @@ class PlaybackService : Service() {
         startForeground(42, notification())
         val granted = focus()
         scope.launch {
-            snapshotFlow { Triple(AudioPlayer.isPlaying.value, PlayerState.currentMusicName, AudioPlayer.duration.value) }
-                .collect { (playing, title, duration) ->
+            snapshotFlow { AudioPlayer.isPlaying.value to AudioPlayer.duration.value }
+                .collect { (playing, _) ->
                     if (playing && !granted && !focus()) { pause(); return@collect }
                     if (playing && !wake.isHeld) wake.acquire()
                     if (!playing && wake.isHeld) wake.release()
-                    session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                        .putLong(MediaMetadata.METADATA_KEY_DURATION, duration * 1000).build())
-                    manager.notify(42, notification())
+                    publish(manager)
+                }
+        }
+        scope.launch {
+            snapshotFlow { MusicLibrary.musicList.getOrNull(PlayerState.currentMusicIndex) }
+                .collectLatest { song ->
+                    val map = song?.osuBeatmap
+                    card = Card(map?.title?.takeIf { it.isNotBlank() } ?: song?.name ?: "DeskPlayer",
+                        map?.artist?.takeIf { it.isNotBlank() } ?: "DeskPlayer")
+                    publish(manager)
+                    if (song == null) return@collectLatest
+                    val art = withContext(Dispatchers.IO) {
+                        MusicLibrary.cover(song)?.asAndroidBitmap()?.let {
+                            val ratio = minOf(1f, 192f / maxOf(it.width, it.height))
+                            Bitmap.createScaledBitmap(it, (it.width * ratio).toInt().coerceAtLeast(1),
+                                (it.height * ratio).toInt().coerceAtLeast(1), true)
+                        }
+                    } ?: return@collectLatest
+                    card = card.copy(art = art, color = themeColor(art))
+                    publish(manager)
                 }
         }
         scope.launch {
@@ -105,22 +129,84 @@ class PlaybackService : Service() {
         }
     }
 
+    private data class Card(val title: String = "DeskPlayer", val artist: String = "DeskPlayer",
+        val art: Bitmap? = null, val color: Int = 0xFF20204B.toInt())
+    private var card = Card()
+    private val openPlayer by lazy {
+        PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun themeColor(art: Bitmap): Int {
+        val sample = Bitmap.createScaledBitmap(art, 32, 32, true)
+        val pixels = IntArray(1024)
+        sample.getPixels(pixels, 0, 32, 0, 0, 32, 32)
+        var r = 0
+        var g = 0
+        var b = 0
+        var weight = 0
+        for (pixel in pixels) {
+            val a = Color.alpha(pixel)
+            r += Color.red(pixel) * a
+            g += Color.green(pixel) * a
+            b += Color.blue(pixel) * a
+            weight += a
+        }
+        if (weight == 0) return 0xFF20204B.toInt()
+        val hsv = FloatArray(3)
+        Color.RGBToHSV(r / weight, g / weight, b / weight, hsv)
+        hsv[2] = hsv[2].coerceIn(0.18f, 0.36f)
+        return Color.HSVToColor(hsv)
+    }
+
+    private fun publish(manager: NotificationManager) {
+        val metadata = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, card.title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, card.artist)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, AudioPlayer.duration.value * 1000L)
+        card.art?.let { metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+        session.setMetadata(metadata.build())
+        manager.notify(42, notification())
+    }
+
     private fun notification(): Notification {
-        fun action(key: String, icon: Int, label: String) = Notification.Action.Builder(
-            android.graphics.drawable.Icon.createWithResource(this, icon), label,
-            PendingIntent.getService(this, 0, Intent(this, PlaybackService::class.java).setAction(key),
-                PendingIntent.FLAG_IMMUTABLE)).build()
-        return Notification.Builder(this, "music")
-            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0,1,2))
+        fun command(key: String) = PendingIntent.getService(this, 0,
+            Intent(this, PlaybackService::class.java).setAction(key), PendingIntent.FLAG_IMMUTABLE)
+        val playing = AudioPlayer.isPlaying.value
+        val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val label = if (playing) "暂停" else "播放"
+        val builder = Notification.Builder(this, "music")
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(PlayerState.currentMusicName.ifEmpty { "DeskPlayer" })
-            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
-            .addAction(action("prev", android.R.drawable.ic_media_previous, "上一首"))
-            .addAction(if (AudioPlayer.isPlaying.value) action("toggle", android.R.drawable.ic_media_pause, "暂停")
-                else action("toggle", android.R.drawable.ic_media_play, "播放"))
-            .addAction(action("next", android.R.drawable.ic_media_next, "下一首"))
-            .addAction(action("stop", android.R.drawable.ic_menu_close_clear_cancel, "退出"))
+            .setCategory(Notification.CATEGORY_TRANSPORT)
+            .setContentTitle(card.title).setContentText(card.artist)
+            .setContentIntent(openPlayer).setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false)
+        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return builder.setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken)
+                .setShowActionsInCompactView(0, 1, 2))
+                .addAction(android.R.drawable.ic_media_previous, "上一首", command("prev"))
+                .addAction(icon, label, command("toggle"))
+                .addAction(android.R.drawable.ic_media_next, "下一首", command("next")).build()
+        }
+        val views = RemoteViews(packageName, R.layout.notification_player).apply {
+            setInt(R.id.player_card, "setBackgroundColor", card.color)
+            setTextViewText(R.id.player_title, card.title)
+            setTextViewText(R.id.player_artist, card.artist)
+            val art = card.art
+            if (art != null) setImageViewBitmap(R.id.player_art, art)
+            else setImageViewResource(R.id.player_art, android.R.drawable.ic_menu_gallery)
+            setImageViewResource(R.id.player_toggle, icon)
+            setContentDescription(R.id.player_toggle, label)
+            setOnClickPendingIntent(R.id.player_card, openPlayer)
+            setOnClickPendingIntent(R.id.player_prev, command("prev"))
+            setOnClickPendingIntent(R.id.player_toggle, command("toggle"))
+            setOnClickPendingIntent(R.id.player_next, command("next"))
+        }
+        return builder.setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(views).setCustomBigContentView(views)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "退出", command("stop"))
             .build()
     }
 

@@ -68,6 +68,15 @@ class MainActivity : ComponentActivity() {
             }
         }
         hideSystemBars()
+        if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            val prefs = getSharedPreferences("notifications", MODE_PRIVATE)
+            if (!prefs.getBoolean("asked", false)) {
+                prefs.edit().putBoolean("asked", true).apply()
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42)
+            }
+        }
         setContent {
             MaterialTheme {
                 Box(Modifier.fillMaxSize().background(navy)) {
@@ -230,8 +239,8 @@ private fun SyncDialog(close: () -> Unit) {
                         OutlinedTextField(host, { host = it.trim() }, Modifier.weight(1f),
                             label = { Text("电脑 IPv4") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
-                        OutlinedTextField(pin, { pin = it.trim().lowercase() }, Modifier.weight(1f),
-                            label = { Text("配对码") }, singleLine = true,
+                        OutlinedTextField(pin, { pin = it.trim() }, Modifier.weight(1f),
+                            label = { Text("配对码（区分大小写）") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
                     }
                 } else {

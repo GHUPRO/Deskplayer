@@ -1,0 +1,32 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/player_card" android:layout_width="match_parent"
+    android:layout_height="48dp" android:gravity="center_vertical"
+    android:orientation="horizontal" android:background="#20204B">
+    <ImageView android:id="@+id/player_art" android:layout_width="48dp"
+        android:layout_height="48dp" android:scaleType="centerCrop"
+        android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:orientation="vertical"
+        android:paddingStart="8dp" android:paddingEnd="4dp">
+        <TextView android:id="@+id/player_title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textColor="#FFFFFF"
+            android:textStyle="bold" android:textSize="14sp" android:singleLine="true"
+            android:ellipsize="end" android:includeFontPadding="false" />
+        <TextView android:id="@+id/player_artist" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textColor="#E6FFFFFF"
+            android:textSize="12sp" android:singleLine="true" android:ellipsize="end"
+            android:includeFontPadding="false" />
+    </LinearLayout>
+    <ImageButton android:id="@+id/player_prev" android:layout_width="44dp"
+        android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:scaleType="centerInside" android:tint="#FFFFFF"
+        android:contentDescription="上一首" android:src="@android:drawable/ic_media_previous" />
+    <ImageButton android:id="@+id/player_toggle" android:layout_width="44dp"
+        android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:scaleType="centerInside" android:tint="#FFFFFF"
+        android:contentDescription="播放" android:src="@android:drawable/ic_media_play" />
+    <ImageButton android:id="@+id/player_next" android:layout_width="44dp"
+        android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:scaleType="centerInside" android:tint="#FFFFFF"
+        android:contentDescription="下一首" android:src="@android:drawable/ic_media_next" />
+</LinearLayout>

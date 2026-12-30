@@ -43,7 +43,7 @@ internal fun syncListener(port: Int = SYNC_PORT): Pair<SSLServerSocket, String> 
     tls.init(manager.keyManagers, null, null)
     val server = tls.serverSocketFactory.createServerSocket(port, 1) as SSLServerSocket
     server.soTimeout = 300000
-    return server to cert.encoded.sha256().take(12)
+    return server to LanSync.pairingCode(cert.encoded)
 }
 
 private fun SyncSession.serve(files: List<MusicFile>) {
@@ -54,7 +54,7 @@ private fun SyncSession.serve(files: List<MusicFile>) {
     val (listener, pin) = syncListener()
     attach(listener)
     listener.use {
-        status = "手机连接地址  $addresses\n配对码  $pin\n等待手机连接 · 5 分钟内有效"
+        status = "手机连接地址  $addresses\n配对码（区分大小写）  $pin\n等待手机连接 · 5 分钟内有效"
         (listener.accept() as SSLSocket).use { peer ->
             attach(peer)
             listener.close()

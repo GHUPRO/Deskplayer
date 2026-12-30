@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-feature android:name="android.hardware.screen.landscape" android:required="true"/>
     <application android:name=".PlayerApp" android:allowBackup="false" android:label="DeskPlayer"
         android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">

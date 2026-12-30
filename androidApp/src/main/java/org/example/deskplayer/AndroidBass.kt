@@ -11,7 +11,10 @@ internal class BassEngine : AutoCloseable {
     init {
         BASS_SetConfig(BASS_CONFIG_UPDATEPERIOD, 10)
         BASS_SetConfig(BASS_CONFIG_BUFFER, 100)
-        checkBass(BASS_Init(-1, 44100, 0), "初始化")
+        if (!BASS_Init(-1, 44100, BASS_DEVICE_AUDIOTRACK)) {
+            android.util.Log.w("DeskPlayer", "AudioTrack failed (${BASS_ErrorGetCode()}), using default output")
+            checkBass(BASS_Init(-1, 44100, 0), "初始化")
+        }
         for (name in listOf("bassflac", "bassopus")) {
             val plugin = File(PlayerApp.instance.applicationInfo.nativeLibraryDir, "lib$name.so")
             if (BASS_PluginLoad(plugin.path, 0) == 0)
