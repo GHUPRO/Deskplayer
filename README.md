@@ -272,6 +272,10 @@ osu! 扩展分支使用以下原版音效资源：
 |---|---|
 | osu-logo-heartbeat.wav | 普通节拍音效 |
 | osu-logo-downbeat.wav | 小节重拍音效 |
+| fountain-shoot.wav | Kiai 喷泉单次喷发 |
+| fountain-loop.wav | 500 ms 内连续喷发的循环及淡出 |
+
+喷泉音效来自 [Argon](https://github.com/ppy/osu-resources/tree/master/osu.Game.Resources/Samples/Gameplay/Argon)，随中央音效开关和音量控制。动画独立于音效开关。
 
 Copyright © ppy and respective contributors.
 

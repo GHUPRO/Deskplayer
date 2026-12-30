@@ -36,6 +36,13 @@ data class OsuBeatmap(
         return if (hit >= 0) hit else -hit - 2
     }
 
+    internal fun fountainAgeMs(ms: Double, previous: Int): Float {
+        val index = kiaiIndexAt(ms)
+        if (index < 0) return -1f
+        val start = kiaiTransitions.getOrNull(index - index % 2 - previous * 2) ?: return -1f
+        return (ms - start).toFloat()
+    }
+
     fun rotationBoostAt(positionMs: Double): Float {
         val index = kiaiIndexAt(positionMs)
         if (index < 0 || index % 2 != 0) return 0f

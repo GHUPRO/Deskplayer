@@ -137,6 +137,8 @@ fun OsuMenuVisual(
             }
         }
 
+        if (renderActive && intensity > 0f) FountainLayer(elapsed, intensity)
+
         SpectrumLayer(
             amplitudes = amplitudes,
             rms = rms * intensity,
@@ -488,5 +490,57 @@ private fun LogoLayer(
                 center.y - radius * 0.25f
             )
         )
+    }
+}
+
+@Composable
+private fun FountainLayer(clock: androidx.compose.runtime.FloatState, intensity: Float) {
+    var bank by remember { mutableStateOf<FountainBank?>(null) }
+    LaunchedEffect(Unit) {
+        bank = kotlinx.coroutines.withContext(Dispatchers.Default) { FountainBank }
+    }
+    val ready = bank ?: return
+    Canvas(Modifier.fillMaxSize()) {
+        // Sample the audio playhead on the existing ring clock, including after seeks.
+        @Suppress("UNUSED_VARIABLE") val tick = clock.floatValue
+        val width = size.width
+        val height = size.height
+        val unit = (size.minDimension / 440f).coerceIn(1f, 5f)
+        // Keep recent tails alive across closely spaced Kiai entries.
+        for (previous in 0..2) {
+            val age = AudioPlayer.fountainAgeMs(previous)
+            if (age < 0f || age >= FOUNTAIN_WINDOW_MS) break
+            for (jet in ready.jets) {
+                val frame = (age - jet.delay) / FountainBank.STEP
+                if (frame < 0f) break
+                val index = frame.toInt()
+                val k = index * FountainBank.STRIDE
+                val data = jet.frames
+                if (k + FountainBank.STRIDE >= data.size) continue
+                val fraction = frame - index
+                fun sample(offset: Int): Float {
+                    val a = data[k + offset]
+                    return a + (data[k + offset + FountainBank.STRIDE] - a) * fraction
+                }
+                val x = sample(0) * width
+                val y = height * (1f - sample(1))
+                val tx = sample(2) * width
+                val ty = height * (1f - sample(3))
+                val alpha = (sample(4) * intensity).coerceIn(0f, 1f)
+                val stroke = unit * jet.width
+                val dot = kotlin.math.abs(y - ty) + kotlin.math.abs(x - tx) < stroke
+                for (side in 0..1) {
+                    val head = Offset(if (side == 0) x else width - x, y)
+                    val tail = Offset(if (side == 0) tx else width - tx, ty)
+                    for (layer in 0..2) {
+                        val w = stroke * when (layer) { 0 -> 6f; 1 -> 3f; else -> 1f }
+                        val opacity = when (layer) { 0 -> 0.055f; 1 -> 0.17f; else -> 0.95f }
+                        val color = Color.White.copy(alpha = opacity * alpha)
+                        if (dot) drawCircle(color, w / 2f, head)
+                        else drawLine(color, tail, head, w, StrokeCap.Round)
+                    }
+                }
+            }
+        }
     }
 }

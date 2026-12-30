@@ -5,6 +5,8 @@ import kotlin.random.Random
 
 // Keep the original WAV resources intact. BASS decodes a private copy per voice.
 internal object OsuLogoSamples {
+    val shoot by lazy { load("fountain-shoot.wav") }
+    val loop by lazy { load("fountain-loop.wav") }
     val heartbeat by lazy { load("osu-logo-heartbeat.wav") }
     val downbeat by lazy { load("osu-logo-downbeat.wav") }
 

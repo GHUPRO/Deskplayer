@@ -64,7 +64,7 @@ dependencies {
 
 tasks.register('sharedPlayer', Sync) {
     from '../desktopApp/src/main/kotlin/org/example/deskplayer'
-    include 'PlayerUi.kt', 'OSUui.kt', 'audioPlayer.kt', 'audioAnalyzer.kt', 'OsuBeatmap.kt', 'LanSync.kt'
+    include 'Fountain.kt', 'PlayerUi.kt', 'OSUui.kt', 'audioPlayer.kt', 'audioAnalyzer.kt', 'OsuBeatmap.kt', 'LanSync.kt'
     into 'build/generated/player'
 }
 

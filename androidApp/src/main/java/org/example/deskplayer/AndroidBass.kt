@@ -35,10 +35,12 @@ internal class BassEngine : AutoCloseable {
 
 // Keep the direct buffers alive for the entire lifetime of every beat voice.
 private object BeatSamples {
-    fun load(name: String): ByteBuffer {
-        val bytes = PlayerApp.instance.assets.open("osu-logo-$name.wav").use { it.readBytes() }
+    fun load(name: String, prefix: String = "osu-logo"): ByteBuffer {
+        val bytes = PlayerApp.instance.assets.open("$prefix-$name.wav").use { it.readBytes() }
         return ByteBuffer.allocateDirect(bytes.size).apply { put(bytes); rewind() }
     }
+    val shoot by lazy { load("shoot", "fountain") }
+    val loop by lazy { load("loop", "fountain") }
     val downbeat by lazy { load("downbeat") }
     val heartbeat by lazy { load("heartbeat") }
 }
@@ -48,6 +50,7 @@ internal class BassTrack(private val engine: BassEngine, file: File, private val
     private var cursor = 0.0
     private val fftBuffer = ByteBuffer.allocateDirect(512 * 4).order(ByteOrder.nativeOrder())
     private val floats = fftBuffer.asFloatBuffer()
+    private val fountains = map?.let { FountainSounds(it) }
     private var mixer = 0
     private var originUs = 0L
     private val fft = FloatArray(512)
@@ -77,13 +80,32 @@ internal class BassTrack(private val engine: BassEngine, file: File, private val
         engine.checkBass(mixer != 0, "创建混音器")
         engine.checkBass(BASS_Mixer_StreamAddChannelEx(mixer, source, BASS_MIXER_CHAN_BUFFER or BASS_MIXER_CHAN_DOWNMIX, 0, 0), "添加音乐")
         cursor = originUs / 1000.0
+        fountains?.reset(originUs / 1000.0)
         schedule(originUs, enabled, volume)
         if (paused) {
             engine.checkBass(BASS_ChannelSetAttribute(mixer, BASS_ATTRIB_VOL, 0f), "暂停定位")
         } else play()
     }
 
+    private fun addFountain(cue: FountainSounds.Cue, volume: Float): Int {
+        val sample = if (cue.loop) BeatSamples.loop else BeatSamples.shoot
+        val flags = BASS_STREAM_DECODE or (if (cue.loop) BASS_SAMPLE_LOOP else 0)
+        val voice = BASS_StreamCreateFile(sample, 0L, sample.capacity().toLong(), flags)
+        if (voice == 0) return 0
+        val start = BASS_ChannelSeconds2Bytes(mixer, (cue.start - originUs / 1000.0) / 1000.0)
+        val length = BASS_ChannelSeconds2Bytes(mixer, (cue.stop - cue.start) / 1000.0)
+        if (!BASS_ChannelSetAttribute(voice, BASS_ATTRIB_VOL, volume) ||
+            !BASS_Mixer_StreamAddChannelEx(mixer, voice, BASS_MIXER_CHAN_ABSOLUTE or BASS_MIXER_CHAN_AUTOFREE, start, length.coerceAtLeast(8))) {
+            BASS_StreamFree(voice)
+            return 0
+        }
+        return voice
+    }
+
     fun schedule(positionUs: Long, enabled: Boolean, volume: Float) {
+        fountains?.schedule(positionUs / 1000.0, durationUs / 1000.0, enabled, volume,
+            { cue -> addFountain(cue, volume) },
+            { handle, gain -> BASS_ChannelSetAttribute(handle, BASS_ATTRIB_VOL, gain) })
         val grid = map ?: return
         val now = positionUs / 1000.0
         if (!enabled) { cursor = maxOf(now, cursor); return }

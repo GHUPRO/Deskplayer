@@ -116,4 +116,47 @@ class OsuBeatmapTest {
         assertEquals(peak + idle, advanceTriangleScroll(peak, dt, 0f, 0f), 1e-6f)
         assertEquals(beat / 2f, advanceTriangleScroll(4f - beat / 2f, dt, 1f, 0f), 1e-6f)
     }
+
+    @Test
+    fun fountainTraceAndSoundBoundaries() {
+        val map = OsuBeatmap("", "", "a", null, emptyList(),
+            listOf(100.0, 150.0, 600.0, 700.0, 850.0, 900.0, 2200.0))
+        assertEquals(-1f, map.fountainAgeMs(99.0, 0))
+        assertEquals(0f, map.fountainAgeMs(100.0, 0))
+        assertEquals(100f, map.fountainAgeMs(200.0, 0))
+        assertEquals(300f, map.fountainAgeMs(900.0, 1))
+        val sounds = FountainSounds(map)
+        val cues = mutableListOf<FountainSounds.Cue>()
+        var gain = 1f
+        fun tick(ms: Double) = sounds.schedule(ms, 3000.0, true, 1f,
+            { cues.add(it); cues.size }, { _, value -> gain = value })
+        tick(0.0)
+        tick(450.0)
+        tick(800.0)
+        tick(1600.0)
+        assertEquals(0.5f, gain)
+        tick(2100.0)
+        assertEquals(listOf(false, true, false), cues.map { it.loop })
+        assertEquals(1850.0, cues[1].stop)
+        sounds.reset(550.0)
+        tick(550.0)
+        assertEquals(FountainSounds.Cue(600.0, 3000.0, false), cues.last())
+    }
+
+    @Test
+    fun fallingParticlesArePointsAndFadeToZero() {
+        for (jet in FountainBank.jets) {
+            val f = jet.frames
+            assertTrue(f[1] > f[3])
+            for (i in FountainBank.STRIDE until f.size step FountainBank.STRIDE) {
+                assertTrue(f[i + 1] <= FOUNTAIN_HEIGHT + 0.00001f)
+                if (f[i + 4] < 1f) {
+                    assertEquals(f[i], f[i + 2])
+                    assertEquals(f[i + 1], f[i + 3])
+                    assertTrue(f[i + 4] <= f[i - FountainBank.STRIDE + 4])
+                }
+            }
+            assertEquals(0f, f.last())
+        }
+    }
 }

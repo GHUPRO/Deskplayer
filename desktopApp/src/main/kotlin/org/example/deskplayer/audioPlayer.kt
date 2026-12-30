@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicLong
 object AudioPlayer {
     private class Session(val file: File, val osuMap: OsuBeatmap?) {
         @Volatile var paused = false
+        @Volatile var visualUs = -1L
         @Volatile var durationUs = 0L
         // Accessed under lock; commands only target a live device.
         var ready = false
@@ -76,6 +77,13 @@ object AudioPlayer {
 
     @Volatile var visualsEnabled = true
 
+    internal fun fountainAgeMs(previous: Int): Float {
+        val session = active ?: return -1f
+        val us = session.visualUs
+        if (us < 0L || !visualsEnabled) return -1f
+        return session.osuMap?.fountainAgeMs(us / 1000.0, previous) ?: -1f
+    }
+
     fun play(path: String) {
         if (!PlayerPlatform.preparePlayback()) return
         val map = MusicLibrary.musicList.firstOrNull { it.path == path }?.osuBeatmap
@@ -124,6 +132,7 @@ object AudioPlayer {
                         AudioAnalyzer.reset()
                         publish(session) {
                             resetVisual()
+                            session.visualUs = -1L
                             updatePosition(session, requested)
                         }
                     }
@@ -164,6 +173,7 @@ object AudioPlayer {
                             if (session.osuMap == null) beatStrength.value = frame.beatStrength
                         }
                         if (visual) session.osuMap?.let { map ->
+                            session.visualUs = now
                             val ms = now / 1000.0
                             rotationBoost.value = map.rotationBoostAt(ms)
                             sideFlash.value = map.sideFlashAt(ms)

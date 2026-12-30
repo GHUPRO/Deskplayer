@@ -1,0 +1,5 @@
+fountain-shoot.wav and fountain-loop.wav (Argon), unmodified.
+Copyright © ppy and respective contributors.
+https://github.com/ppy/osu-resources/tree/master/osu.Game.Resources/Samples/Gameplay/Argon
+CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/
+These samples are not covered by the application MIT license.

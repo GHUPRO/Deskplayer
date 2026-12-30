@@ -106,6 +106,7 @@ internal class BassTrack(private val engine: BassEngine, file: File, map: OsuBea
     private val mix = engine.mix
     private val source = engine.open(file)
     private val beats = map?.let { OsuLogoSampleMixer(it) }
+    private val fountains = map?.let { FountainSounds(it) }
     private var mixer = 0
     private var originUs = 0L
     private val fft = FloatArray(512)
@@ -135,13 +136,32 @@ internal class BassTrack(private val engine: BassEngine, file: File, map: OsuBea
         engine.checkBass(mixer != 0, "创建混音器")
         engine.checkBass(mix.BASS_Mixer_StreamAddChannelEx(mixer, source, BUFFER or DOWNMIX, 0, 0), "添加音乐")
         beats?.reset(originUs / 1000.0)
+        fountains?.reset(originUs / 1000.0)
         schedule(originUs, enabled, volume)
         if (paused) {
             engine.checkBass(api.BASS_ChannelSetAttribute(mixer, VOLUME, 0f), "暂停定位")
         } else play()
     }
 
+    private fun addFountain(cue: FountainSounds.Cue, volume: Float): Int {
+        val sample = (if (cue.loop) OsuLogoSamples.loop else OsuLogoSamples.shoot) ?: return 0
+        val flags = DECODE or (if (cue.loop) 4 else 0) // BASS_SAMPLE_LOOP
+        val voice = api.BASS_StreamCreateFile(3, sample, 0, sample.size(), flags)
+        if (voice == 0) return 0
+        val start = api.BASS_ChannelSeconds2Bytes(mixer, (cue.start - originUs / 1000.0) / 1000.0)
+        val length = api.BASS_ChannelSeconds2Bytes(mixer, (cue.stop - cue.start) / 1000.0)
+        if (!api.BASS_ChannelSetAttribute(voice, VOLUME, volume) ||
+            !mix.BASS_Mixer_StreamAddChannelEx(mixer, voice, ABSOLUTE or AUTO_FREE, start, length.coerceAtLeast(8))) {
+            api.BASS_StreamFree(voice)
+            return 0
+        }
+        return voice
+    }
+
     fun schedule(positionUs: Long, enabled: Boolean, volume: Float) {
+        fountains?.schedule(positionUs / 1000.0, durationUs / 1000.0, enabled, volume,
+            { cue -> addFountain(cue, volume) },
+            { handle, gain -> api.BASS_ChannelSetAttribute(handle, VOLUME, gain) })
         beats?.schedule(positionUs / 1000.0, durationUs / 1000.0, enabled) { beat, sample, rate ->
             val voice = api.BASS_StreamCreateFile(3, sample, 0, sample.size(), DECODE) // MEMCOPY
             if (voice != 0) {
